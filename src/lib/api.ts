@@ -13,6 +13,7 @@ import {
 
 const TOKEN_STORAGE_KEY = "astralia_access_token";
 const CUSTOM_API_STORAGE_KEY = "astralia_custom_api_url";
+const ADMIN_API_CODE_KEY = "astralia_admin_api_code";
 const LOCAL_DB_KEY = "astralia_local_db_v2";
 const LATEST_SCHEMA_VERSION = 4;
 
@@ -266,7 +267,6 @@ interface StoredChat {
 
 interface LocalDB {
   schemaVersion?: number;
-  guestCredits?: number;
   ownerSimulateCredits?: boolean;
   ownerTestCredits?: number;
   nextUserId: number;
@@ -335,8 +335,7 @@ function createInitialFeatures(): FeatureFlagItem[] {
   return [
     { id: 1, flag_key: "thinking_slider_11", label: "11段階思考スライダー", description: "Lv.0〜Lv.∞の思考レベル調整UIを表示します。", visibility: "ALL_USERS", updated_at: null },
     { id: 2, flag_key: "event_banners", label: "イベントバナー表示", description: "開催中イベントを上部に表示します。", visibility: "ALL_USERS", updated_at: null },
-    { id: 3, flag_key: "file_upload", label: "ファイル添付", description: "チャット入力欄にテキストファイル添付ボタンを表示します。", visibility: "ALL_USERS", updated_at: null },
-    { id: 4, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTML/3Dコードブロックのライブ実行パネルを有効にします。", visibility: "ALL_USERS", updated_at: null },
+    { id: 3, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTML/3Dコードブロックのライブ実行パネルを有効にします。", visibility: "ALL_USERS", updated_at: null },
   ];
 }
 
@@ -344,23 +343,16 @@ function migrateLocalDB(db: LocalDB): LocalDB {
   if ((db.schemaVersion || 0) >= LATEST_SCHEMA_VERSION) {
     return db;
   }
-
   for (const model of db.models) {
     const officialDesc = OFFICIAL_MODEL_DESCRIPTIONS[model.model_key];
-    if (officialDesc) {
-      model.description = officialDesc;
-    }
+    if (officialDesc) model.description = officialDesc;
   }
-
   const artifactsFlag = db.features.find((f) => f.flag_key === "artifacts_preview");
   if (artifactsFlag && artifactsFlag.visibility === "OWNER_ONLY") {
     artifactsFlag.visibility = "ALL_USERS";
   }
-
-  if (typeof db.guestCredits !== "number") db.guestCredits = 50;
   if (typeof db.ownerSimulateCredits !== "boolean") db.ownerSimulateCredits = false;
   if (typeof db.ownerTestCredits !== "number") db.ownerTestCredits = 100;
-
   db.schemaVersion = LATEST_SCHEMA_VERSION;
   saveLocalDB(db);
   return db;
@@ -370,7 +362,6 @@ function loadLocalDB(): LocalDB {
   if (typeof window === "undefined") {
     return {
       schemaVersion: LATEST_SCHEMA_VERSION,
-      guestCredits: 50,
       ownerSimulateCredits: false,
       ownerTestCredits: 100,
       nextUserId: 1,
@@ -401,7 +392,6 @@ function loadLocalDB(): LocalDB {
   }
   const fresh: LocalDB = {
     schemaVersion: LATEST_SCHEMA_VERSION,
-    guestCredits: 50,
     ownerSimulateCredits: false,
     ownerTestCredits: 100,
     nextUserId: 1,
@@ -432,13 +422,11 @@ function saveLocalDB(db: LocalDB): void {
 }
 
 export function getCreditState(): {
-  guestCredits: number;
   ownerSimulateCredits: boolean;
   ownerTestCredits: number;
 } {
   const db = loadLocalDB();
   return {
-    guestCredits: db.guestCredits ?? 50,
     ownerSimulateCredits: Boolean(db.ownerSimulateCredits),
     ownerTestCredits: db.ownerTestCredits ?? 100,
   };
@@ -459,22 +447,18 @@ export function toggleOwnerCreditSimulation(enabled: boolean): {
 }
 
 export function refillLocalCredits(amount = 50): {
-  guestCredits: number;
   ownerTestCredits: number;
   userCredits: number | null;
 } {
   const db = loadLocalDB();
   const user = getLocalCurrentUser(db);
-  if (!user) {
-    db.guestCredits = Number(((db.guestCredits ?? 0) + amount).toFixed(2));
-  } else if (user.role === "OWNER") {
+  if (user?.role === "OWNER") {
     db.ownerTestCredits = Number(((db.ownerTestCredits ?? 0) + amount).toFixed(2));
-  } else if (!user.is_unlimited_credits) {
+  } else if (user && !user.is_unlimited_credits) {
     user.credits = Number(((user.credits ?? 0) + amount).toFixed(2));
   }
   saveLocalDB(db);
   return {
-    guestCredits: db.guestCredits ?? 50,
     ownerTestCredits: db.ownerTestCredits ?? 100,
     userCredits: user ? user.credits : null,
   };
@@ -494,6 +478,99 @@ function toPublicUser(u: StoredUser): UserProfile {
     last_daily_bonus_at: u.last_daily_bonus_at,
     created_at: u.created_at,
   };
+}
+
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const parts = document.cookie.split("; ");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx) === name) {
+      return decodeURIComponent(part.slice(idx + 1));
+    }
+  }
+  return null;
+}
+
+function writeCookie(name: string, value: string | null): void {
+  if (typeof document === "undefined") return;
+  if (value) {
+    const maxAge = 60 * 60 * 24 * 30;
+    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+  } else {
+    document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
+  }
+}
+
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const fromStorage = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  if (fromStorage) return fromStorage;
+  const fromCookie = readCookie(TOKEN_STORAGE_KEY);
+  if (fromCookie) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, fromCookie);
+    return fromCookie;
+  }
+  return null;
+}
+
+export function setAuthToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    writeCookie(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    writeCookie(TOKEN_STORAGE_KEY, null);
+  }
+}
+
+export function getApiBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    const custom = window.localStorage.getItem(CUSTOM_API_STORAGE_KEY);
+    if (custom && custom.trim()) {
+      return custom.trim().replace(/\/+$/, "");
+    }
+  }
+  const envUrl = process.env.NEXT_PUBLIC_API_URL || "";
+  return envUrl.trim().replace(/\/+$/, "");
+}
+
+export function setCustomApiBaseUrl(url: string): void {
+  if (typeof window === "undefined") return;
+  const trimmed = url.trim().replace(/\/+$/, "");
+  if (trimmed) {
+    window.localStorage.setItem(CUSTOM_API_STORAGE_KEY, trimmed);
+  } else {
+    window.localStorage.removeItem(CUSTOM_API_STORAGE_KEY);
+  }
+}
+
+export function getAdminApiCode(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(ADMIN_API_CODE_KEY) || "";
+}
+
+export function setAdminApiCode(code: string): void {
+  if (typeof window === "undefined") return;
+  const trimmed = code.trim();
+  if (trimmed) {
+    window.localStorage.setItem(ADMIN_API_CODE_KEY, trimmed);
+  } else {
+    window.localStorage.removeItem(ADMIN_API_CODE_KEY);
+  }
+}
+
+export function hasConfiguredRemoteApi(): boolean {
+  const url = getApiBaseUrl();
+  if (!url) return false;
+  if (typeof window !== "undefined" && window.location.protocol === "https:") {
+    if (url.startsWith("http://localhost") || url.startsWith("http://127.0.0.1")) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function getLocalCurrentUser(db: LocalDB): StoredUser | null {
@@ -566,64 +643,22 @@ function evaluateModelsForUser(db: LocalDB, user: StoredUser | null): {
   };
 }
 
-export function getApiBaseUrl(): string {
-  if (typeof window !== "undefined") {
-    const custom = window.localStorage.getItem(CUSTOM_API_STORAGE_KEY);
-    if (custom && custom.trim()) {
-      return custom.trim().replace(/\/+$/, "");
-    }
-  }
-  const envUrl = process.env.NEXT_PUBLIC_API_URL || "";
-  return envUrl.trim().replace(/\/+$/, "");
-}
-
-export function hasConfiguredRemoteApi(): boolean {
-  const url = getApiBaseUrl();
-  if (!url) return false;
-  if (typeof window !== "undefined" && window.location.protocol === "https:") {
-    if (url.startsWith("http://localhost") || url.startsWith("http://127.0.0.1")) {
-      return false;
-    }
-  }
-  return true;
-}
-
-export function setCustomApiBaseUrl(url: string): void {
-  if (typeof window === "undefined") return;
-  const trimmed = url.trim().replace(/\/+$/, "");
-  if (trimmed) {
-    window.localStorage.setItem(CUSTOM_API_STORAGE_KEY, trimmed);
-  } else {
-    window.localStorage.removeItem(CUSTOM_API_STORAGE_KEY);
-  }
-}
-
-export function getAuthToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-}
-
-export function setAuthToken(token: string | null): void {
-  if (typeof window === "undefined") return;
-  if (token) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-  }
-}
-
 async function tryRemoteRequest<T>(path: string, options: RequestInit = {}): Promise<T | null> {
   if (!hasConfiguredRemoteApi()) return null;
   const token = getAuthToken();
+  const apiCode = getAdminApiCode();
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 3500);
+  const timeout = setTimeout(() => controller.abort(), 4000);
   const headers = new Headers(options.headers || {});
   if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   if (token && !token.startsWith("local_user_")) {
     headers.set("Authorization", `Bearer ${token}`);
+  }
+  if (apiCode) {
+    headers.set("X-Astralia-Api-Key", apiCode);
   }
 
   try {
@@ -755,12 +790,17 @@ export async function loginUser(payload: {
 }
 
 export async function fetchMe() {
-  const remote = await tryRemoteRequest<{ user: UserProfile }>("/api/auth/me");
-  if (remote) return remote;
+  const token = getAuthToken();
+  if (!token) throw new Error("UNAUTHORIZED");
+
+  if (!token.startsWith("local_user_")) {
+    const remote = await tryRemoteRequest<{ user: UserProfile }>("/api/auth/me");
+    if (remote) return remote;
+  }
 
   const db = loadLocalDB();
   const user = getLocalCurrentUser(db);
-  if (!user) throw new Error("未ログインです。");
+  if (!user) throw new Error("UNAUTHORIZED");
   return { user: toPublicUser(user) };
 }
 
@@ -857,9 +897,9 @@ export async function fetchChats() {
 
   const db = loadLocalDB();
   const user = getLocalCurrentUser(db);
-  const uid = user ? user.id : 0;
+  if (!user) return { chats: [] };
   const list = db.chats
-    .filter((c) => c.userId === uid)
+    .filter((c) => c.userId === user.id)
     .sort((a, b) => (b.chat.updated_at || "").localeCompare(a.chat.updated_at || ""))
     .map((c) => c.chat);
   return { chats: list };
@@ -873,7 +913,8 @@ export async function fetchChatDetail(chatId: number) {
   if (remote) return remote;
 
   const db = loadLocalDB();
-  const found = db.chats.find((c) => c.chat.id === chatId);
+  const user = getLocalCurrentUser(db);
+  const found = db.chats.find((c) => c.chat.id === chatId && (!user || c.userId === user.id));
   if (!found) throw new Error("チャットが見つかりません。");
   return { chat: found.chat, messages: found.messages };
 }
@@ -886,7 +927,8 @@ export async function deleteChat(chatId: number) {
   if (remote) return remote;
 
   const db = loadLocalDB();
-  db.chats = db.chats.filter((c) => c.chat.id !== chatId);
+  const user = getLocalCurrentUser(db);
+  db.chats = db.chats.filter((c) => !(c.chat.id === chatId && (!user || c.userId === user.id)));
   saveLocalDB(db);
   return { deleted: true, chat_id: chatId };
 }
@@ -1009,7 +1051,6 @@ function buildLocalReply(
     }
   }
 
-  // 1. 自己紹介・強さ・できること
   if (
     trimmed.includes("あなたは誰") ||
     trimmed.includes("何ができる") ||
@@ -1028,7 +1069,6 @@ function buildLocalReply(
     return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // 2. 数式計算（モデル強さ＆思考レベルで精度と手順が変化）
   if (/^[\d\s+\-*/×÷().=？?は]+$/.test(trimmed)) {
     const normalized = trimmed.replace(/×/g, "*").replace(/÷/g, "/").replace(/[=？?は]/g, "").trim();
     try {
@@ -1061,7 +1101,6 @@ function buildLocalReply(
     }
   }
 
-  // 3. 専用ツールが選ばれている場合の特化出力
   if (selectedTool?.id === "scene_3d_ultra" || selectedTool?.id === "scene_3d") {
     const isUltra = selectedTool.id === "scene_3d_ultra" || key === "malton-nano-ultra";
     const answer =
@@ -1147,7 +1186,6 @@ function buildLocalReply(
     return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // 4. 汎用モデル：強さ（Power 1〜5）に応じて応答密度と構成を明確に差別化
   if (key === "sereor") {
     const answer =
       `**Sereor フラッグシップ分析：「${trimmed}」**\n\n` +
@@ -1189,80 +1227,85 @@ export async function streamChat(
   callbacks: StreamCallbacks,
   signal?: AbortSignal
 ): Promise<void> {
-  if (hasConfiguredRemoteApi()) {
-    const token = getAuthToken();
-    if (!token || !token.startsWith("local_user_")) {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+  const token = getAuthToken();
+  if (!token) throw new Error("ログインが必要です。");
 
-      try {
-        const res = await fetch(`${getApiBaseUrl()}/api/chat/stream`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            chat_id: payload.chat_id,
-            model_key: payload.model_key,
-            thinking_level: payload.thinking_level,
-            message: payload.message,
-          }),
-          signal,
-        });
+  if (hasConfiguredRemoteApi() && !token.startsWith("local_user_")) {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    };
+    const apiCode = getAdminApiCode();
+    if (apiCode) headers["X-Astralia-Api-Key"] = apiCode;
 
-        if (!res.ok) {
-          let detail = `HTTP ${res.status}`;
-          try {
-            const errData = await res.json();
-            if (errData?.detail) detail = String(errData.detail);
-          } catch {
-            // ignore
-          }
-          throw new Error(detail);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/chat/stream`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          chat_id: payload.chat_id,
+          model_key: payload.model_key,
+          thinking_level: payload.thinking_level,
+          message: payload.message,
+        }),
+        signal,
+      });
+
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errData = await res.json();
+          if (errData?.detail) detail = String(errData.detail);
+        } catch {
+          // ignore
         }
+        throw new Error(detail);
+      }
 
-        if (!res.body) throw new Error("ストリーミング応答を取得できませんでした。");
+      if (!res.body) throw new Error("ストリーミング応答を取得できませんでした。");
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder("utf-8");
-        let buffer = "";
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split("\n\n");
-          buffer = parts.pop() || "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() || "";
 
-          for (const part of parts) {
-            for (const line of part.split("\n")) {
-              if (!line.startsWith("data:")) continue;
-              const rawJson = line.slice(5).trim();
-              if (!rawJson) continue;
-              try {
-                const event = JSON.parse(rawJson);
-                if (event.type === "session" && callbacks.onSession) callbacks.onSession(event);
-                else if (event.type === "meta" && callbacks.onMeta) callbacks.onMeta(event);
-                else if (event.type === "thinking" && callbacks.onThinking) callbacks.onThinking(event.text || "");
-                else if (event.type === "answer" && callbacks.onAnswer) callbacks.onAnswer(event.text || "");
-                else if (event.type === "done" && callbacks.onDone) callbacks.onDone(event);
-                else if (event.type === "error" && callbacks.onError) callbacks.onError(event.message || "推論エラー");
-              } catch {
-                // ignore partial json
-              }
+        for (const part of parts) {
+          for (const line of part.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+            try {
+              const event = JSON.parse(rawJson);
+              if (event.type === "session" && callbacks.onSession) callbacks.onSession(event);
+              else if (event.type === "meta" && callbacks.onMeta) callbacks.onMeta(event);
+              else if (event.type === "thinking" && callbacks.onThinking) callbacks.onThinking(event.text || "");
+              else if (event.type === "answer" && callbacks.onAnswer) callbacks.onAnswer(event.text || "");
+              else if (event.type === "done" && callbacks.onDone) callbacks.onDone(event);
+              else if (event.type === "error" && callbacks.onError) callbacks.onError(event.message || "推論エラー");
+            } catch {
+              // ignore partial json
             }
           }
         }
-        return;
-      } catch (err) {
-        if ((err as Error)?.name === "AbortError") throw err;
-        if (err instanceof Error && err.message.startsWith("HTTP ")) throw err;
       }
+      return;
+    } catch (err) {
+      if ((err as Error)?.name === "AbortError") throw err;
+      if (err instanceof Error && err.message.startsWith("HTTP ")) throw err;
     }
   }
 
-  // ローカルDB・クレジット消費＆ストリーミング
   const startTime = Date.now();
   const db = loadLocalDB();
   const user = getLocalCurrentUser(db);
+  if (!user) throw new Error("ログインセッションが見つかりません。再度ログインしてください。");
+
   const evaluated = evaluateModelsForUser(db, user);
   const allVisible = [...evaluated.general, ...evaluated.specialized];
   const model =
@@ -1277,10 +1320,9 @@ export async function streamChat(
     DEFAULT_THINKING_LEVELS.find((t) => t.level === payload.thinking_level) ||
     DEFAULT_THINKING_LEVELS[3];
 
-  const isOwnerUnlimited =
-    user?.role === "OWNER" && !db.ownerSimulateCredits;
+  const isOwnerUnlimited = user.role === "OWNER" && !db.ownerSimulateCredits;
   const isUnlimited =
-    isOwnerUnlimited || Boolean(user && user.role !== "OWNER" && user.is_unlimited_credits);
+    isOwnerUnlimited || Boolean(user.role !== "OWNER" && user.is_unlimited_credits);
 
   const rawCost = Number(
     (
@@ -1293,20 +1335,11 @@ export async function streamChat(
 
   let remainingCredits: number | null = null;
   if (!isUnlimited) {
-    if (!user) {
-      const currentGuest = db.guestCredits ?? 50;
-      if (currentGuest < cost) {
-        throw new Error(
-          `お試しクレジットが不足しています（必要: ${cost} cr / 残高: ${currentGuest} cr）。右上のクレジットボタンからチャージするか、軽量モデルへ切り替えてください。`
-        );
-      }
-      db.guestCredits = Number((currentGuest - cost).toFixed(2));
-      remainingCredits = db.guestCredits;
-    } else if (user.role === "OWNER" && db.ownerSimulateCredits) {
+    if (user.role === "OWNER" && db.ownerSimulateCredits) {
       const currentTest = db.ownerTestCredits ?? 100;
       if (currentTest < cost) {
         throw new Error(
-          `テスト用クレジットが不足しています（必要: ${cost} cr / 残高: ${currentTest} cr）。右上のクレジットボタンからチャージまたは無限モードへ切替できます。`
+          `テスト用クレジットが不足しています（必要: ${cost} cr / 残高: ${currentTest} cr）。`
         );
       }
       db.ownerTestCredits = Number((currentTest - cost).toFixed(2));
@@ -1315,7 +1348,7 @@ export async function streamChat(
       const currentUserCr = user.credits ?? 0;
       if (currentUserCr < cost) {
         throw new Error(
-          `クレジットが不足しています（必要: ${cost} cr / 残高: ${currentUserCr} cr）。デイリーボーナスを受け取るか、低消費モデルをお試しください。`
+          `クレジットが不足しています（必要: ${cost} cr / 残高: ${currentUserCr} cr）。`
         );
       }
       user.credits = Number((currentUserCr - cost).toFixed(2));
@@ -1323,9 +1356,8 @@ export async function streamChat(
     }
   }
 
-  const uid = user ? user.id : 0;
   let storedChat = payload.chat_id
-    ? db.chats.find((c) => c.chat.id === payload.chat_id)
+    ? db.chats.find((c) => c.chat.id === payload.chat_id && c.userId === user.id)
     : undefined;
 
   const nowIso = new Date().toISOString();
@@ -1334,7 +1366,7 @@ export async function streamChat(
     const title =
       payload.message.trim().slice(0, 28) + (payload.message.trim().length > 28 ? "..." : "");
     storedChat = {
-      userId: uid,
+      userId: user.id,
       chat: {
         id: newId,
         title,
@@ -1352,7 +1384,7 @@ export async function streamChat(
     storedChat.chat.thinking_level = levelSpec.level;
   }
 
-  const userMsg: ChatMessageItem = {
+  storedChat.messages.push({
     id: `u-${Date.now()}`,
     role: "user",
     content: payload.message,
@@ -1361,8 +1393,7 @@ export async function streamChat(
     thinking_level: levelSpec.level,
     credits_used: cost,
     created_at: nowIso,
-  };
-  storedChat.messages.push(userMsg);
+  });
   saveLocalDB(db);
 
   callbacks.onSession?.({
