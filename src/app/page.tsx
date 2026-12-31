@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Coins,
   Copy,
   Crown,
   Gift,
@@ -24,7 +25,9 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Wand2,
   X,
+  Zap,
 } from "lucide-react";
 import {
   DEFAULT_THINKING_LEVELS,
@@ -40,9 +43,13 @@ import {
   fetchThinkingLevels,
   getApiBaseUrl,
   getAuthToken,
+  getCreditState,
+  getModelProfile,
+  refillLocalCredits,
   setAuthToken,
   setCustomApiBaseUrl,
   streamChat,
+  toggleOwnerCreditSimulation,
 } from "@/lib/api";
 import {
   AIModelItem,
@@ -143,9 +150,29 @@ function MessageContent({ content }: { content: string }) {
   );
 }
 
+function PowerBars({ rating, color }: { rating: number; color: string }) {
+  return (
+    <div className="inline-flex items-center gap-0.5" title={`性能ランク Lv.${rating}/5`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span
+          key={n}
+          className="h-2 w-1.5 rounded-[2px]"
+          style={{
+            backgroundColor: n <= rating ? color : "rgba(255,255,255,0.12)",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export default function HomePage() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [guestCredits, setGuestCredits] = useState(50);
+  const [ownerSimulateCredits, setOwnerSimulateCredits] = useState(false);
+  const [ownerTestCredits, setOwnerTestCredits] = useState(100);
+
   const [generalModels, setGeneralModels] = useState<AIModelItem[]>([]);
   const [specializedModels, setSpecializedModels] = useState<AIModelItem[]>([]);
   const [thinkingLevels, setThinkingLevels] = useState<ThinkingLevel[]>(
@@ -161,7 +188,7 @@ export default function HomePage() {
     thinking_slider_11: true,
     event_banners: true,
     file_upload: true,
-    artifacts_preview: false,
+    artifacts_preview: true,
   });
 
   const [chats, setChats] = useState<ChatSessionItem[]>([]);
@@ -169,6 +196,7 @@ export default function HomePage() {
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
 
   const [selectedModelKey, setSelectedModelKey] = useState("meteor");
+  const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState(3);
   const [inputText, setInputText] = useState("");
   const [attachedFileText, setAttachedFileText] = useState<{
@@ -188,6 +216,7 @@ export default function HomePage() {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showApiModal, setShowApiModal] = useState(false);
+  const [showCreditModal, setShowCreditModal] = useState(false);
   const [apiUrlInput, setApiUrlInput] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
@@ -198,7 +227,7 @@ export default function HomePage() {
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 3600);
+    setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 3800);
   }, []);
 
   const allModels = useMemo(
@@ -211,6 +240,11 @@ export default function HomePage() {
     [allModels, selectedModelKey]
   );
 
+  const currentProfile = useMemo(
+    () => getModelProfile(currentModel?.model_key || selectedModelKey),
+    [currentModel, selectedModelKey]
+  );
+
   const currentThinkingSpec = useMemo(
     () =>
       thinkingLevels.find((t) => t.level === thinkingLevel) ||
@@ -219,9 +253,21 @@ export default function HomePage() {
     [thinkingLevels, thinkingLevel]
   );
 
-  const estimatedCost = useMemo(() => {
+  const isUnlimitedMode = useMemo(() => {
+    if (!user) return false;
+    if (user.role === "OWNER") return !ownerSimulateCredits;
+    return Boolean(user.is_unlimited_credits);
+  }, [user, ownerSimulateCredits]);
+
+  const currentBalance = useMemo(() => {
+    if (isUnlimitedMode) return null;
+    if (!user) return guestCredits;
+    if (user.role === "OWNER" && ownerSimulateCredits) return ownerTestCredits;
+    return user.credits ?? 0;
+  }, [isUnlimitedMode, user, guestCredits, ownerSimulateCredits, ownerTestCredits]);
+
+  const rawEstimatedCost = useMemo(() => {
     if (!currentModel) return 0;
-    if (!user || user.role === "OWNER" || user.is_unlimited_credits) return 0;
     return Number(
       (
         currentModel.base_credit_cost *
@@ -229,10 +275,22 @@ export default function HomePage() {
         eventEffects.credit_multiplier
       ).toFixed(2)
     );
-  }, [currentModel, currentThinkingSpec, eventEffects, user]);
+  }, [currentModel, currentThinkingSpec, eventEffects]);
+
+  const effectiveCost = isUnlimitedMode ? 0 : rawEstimatedCost;
+  const isInsufficientCredits =
+    !isUnlimitedMode && currentBalance !== null && currentBalance < effectiveCost;
+
+  const syncCreditState = useCallback(() => {
+    const cs = getCreditState();
+    setGuestCredits(cs.guestCredits);
+    setOwnerSimulateCredits(cs.ownerSimulateCredits);
+    setOwnerTestCredits(cs.ownerTestCredits);
+  }, []);
 
   const loadInitialData = useCallback(async () => {
     setApiUrlInput(getApiBaseUrl());
+    syncCreditState();
     const online = await checkBackendOnline();
     setBackendOnline(online);
 
@@ -271,13 +329,22 @@ export default function HomePage() {
       const usable = combined.find((m) => m.can_use) || combined[0];
       return usable ? usable.model_key : "meteor";
     });
-  }, []);
+  }, [syncCreditState]);
 
   useEffect(() => {
     loadInitialData();
   }, [loadInitialData]);
 
-  // カクつかない自動スクロール（ストリーミング中は smooth を使わず即座に追従）
+  // モデル切替時に対応していないツール選択をリセット
+  useEffect(() => {
+    if (
+      activeToolId &&
+      !currentProfile.tools.some((t) => t.id === activeToolId)
+    ) {
+      setActiveToolId(null);
+    }
+  }, [currentProfile, activeToolId]);
+
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el || !isNearBottomRef.current) return;
@@ -346,6 +413,27 @@ export default function HomePage() {
     }
   }
 
+  function handleToggleOwnerSim(nextVal: boolean) {
+    const updated = toggleOwnerCreditSimulation(nextVal);
+    setOwnerSimulateCredits(updated.ownerSimulateCredits);
+    setOwnerTestCredits(updated.ownerTestCredits);
+    showToast(
+      nextVal
+        ? "クレジット消費テストモードをONにしました。"
+        : "オーナー無限クレジットモードに戻しました。"
+    );
+  }
+
+  function handleRefillTestCredits() {
+    const res = refillLocalCredits(50);
+    setGuestCredits(res.guestCredits);
+    setOwnerTestCredits(res.ownerTestCredits);
+    if (user && res.userCredits !== null) {
+      setUser({ ...user, credits: res.userCredits });
+    }
+    showToast("+50 クレジットをチャージしました！");
+  }
+
   function handleLogout() {
     setAuthToken(null);
     setUser(null);
@@ -385,6 +473,14 @@ export default function HomePage() {
       return;
     }
 
+    if (isInsufficientCredits) {
+      showToast(
+        `クレジット不足です（必要: ${effectiveCost} cr / 残高: ${currentBalance} cr）。右上のクレジットからチャージできます。`
+      );
+      setShowCreditModal(true);
+      return;
+    }
+
     const fullPrompt = attachedFileText
       ? `${rawText}\n\n[添付ファイル: ${attachedFileText.name}]\n${attachedFileText.content}`
       : rawText;
@@ -402,7 +498,7 @@ export default function HomePage() {
         thinking_content: "",
         model_key: selectedModelKey,
         thinking_level: thinkingLevel,
-        credits_used: estimatedCost,
+        credits_used: effectiveCost,
         created_at: new Date().toISOString(),
       },
       {
@@ -412,7 +508,7 @@ export default function HomePage() {
         thinking_content: "",
         model_key: selectedModelKey,
         thinking_level: thinkingLevel,
-        credits_used: 0,
+        credits_used: effectiveCost,
         created_at: new Date().toISOString(),
         meta: { thinking_label: currentThinkingSpec.label },
       },
@@ -434,19 +530,23 @@ export default function HomePage() {
           model_key: selectedModelKey,
           thinking_level: thinkingLevel,
           message: fullPrompt,
+          tool_id: activeToolId,
         },
         {
           onSession: (data) => {
             setActiveChatId(data.chat_id);
-            setUser((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    credits: data.remaining_credits,
-                    is_unlimited_credits: data.is_unlimited_credits,
-                  }
-                : prev
-            );
+            syncCreditState();
+            if (user && !data.is_unlimited_credits && user.role !== "OWNER") {
+              setUser((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      credits: data.remaining_credits,
+                      is_unlimited_credits: data.is_unlimited_credits,
+                    }
+                  : prev
+              );
+            }
           },
           onMeta: (meta) => {
             setMessages((prev) =>
@@ -529,33 +629,121 @@ export default function HomePage() {
   const maxSliderLevel = user?.role === "OWNER" ? 10 : 9;
   const isOverdrive = thinkingLevel === 10;
   const isEmpty = messages.length === 0;
+  const levelColor = isOverdrive ? "#c084fc" : currentThinkingSpec.ui_color;
 
   const composerElement = (
     <div className="relative mx-auto w-full max-w-3xl">
+      {/* 11段階カラー発光 思考レベルパネル */}
       {thinkingPopoverOpen && featureFlags.thinking_slider_11 !== false && (
-        <div className="absolute bottom-full left-0 z-30 mb-2.5 w-full max-w-sm rounded-2xl border border-white/10 bg-[#2a2a2a] p-4 shadow-2xl">
-          <div className="mb-2 flex items-center justify-between">
+        <div
+          className="absolute bottom-full left-0 z-30 mb-3 w-full max-w-lg rounded-2xl border bg-[#242424] p-4 shadow-2xl"
+          style={{
+            borderColor: isOverdrive
+              ? "rgba(192, 132, 252, 0.55)"
+              : `${levelColor}55`,
+            boxShadow: isOverdrive
+              ? "0 0 28px rgba(168, 85, 247, 0.25)"
+              : `0 8px 28px ${levelColor}22`,
+          }}
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span
-                className={`text-sm font-semibold ${
-                  isOverdrive ? "rainbow-text font-bold" : "text-white"
-                }`}
+                className="flex h-7 w-7 items-center justify-center rounded-lg"
+                style={{
+                  background: isOverdrive
+                    ? "linear-gradient(135deg, #ff0080, #7928ca, #00dfd8)"
+                    : `${levelColor}25`,
+                  color: isOverdrive ? "#ffffff" : levelColor,
+                }}
               >
-                {currentThinkingSpec.label}
+                <Brain className="h-4 w-4" />
               </span>
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] text-[#b4b4b4]">
-                ×{currentThinkingSpec.credit_multiplier}
-              </span>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-sm font-bold ${
+                      isOverdrive ? "rainbow-text" : "text-white"
+                    }`}
+                  >
+                    {currentThinkingSpec.label}
+                  </span>
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                    style={{
+                      backgroundColor: isOverdrive
+                        ? "rgba(192,132,252,0.2)"
+                        : `${levelColor}25`,
+                      color: isOverdrive ? "#e879f9" : levelColor,
+                    }}
+                  >
+                    倍率 ×{currentThinkingSpec.credit_multiplier}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#9b9b9b]">
+                  思考枠 {currentThinkingSpec.target_think_tokens}tok · 比較 {currentThinkingSpec.num_candidates}経路 · 自己検証 {currentThinkingSpec.self_critique ? "ON" : "OFF"}
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={() => setThinkingPopoverOpen(false)}
-              className="rounded-lg p-1 text-[#9b9b9b] hover:bg-white/10 hover:text-white"
+              className="rounded-lg p-1.5 text-[#9b9b9b] hover:bg-white/10 hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
+          {/* 11セグメントのカラー発光プログレスバー */}
+          <div className="mb-2.5 grid grid-cols-11 gap-1">
+            {thinkingLevels.map((lv) => {
+              const locked = lv.level === 10 && user?.role !== "OWNER";
+              const active = lv.level <= thinkingLevel;
+              const isCurrent = lv.level === thinkingLevel;
+              const segBg =
+                lv.level === 10
+                  ? "linear-gradient(90deg, #ff0080, #7928ca, #0070f3, #00dfd8)"
+                  : lv.ui_color;
+              return (
+                <button
+                  key={lv.level}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => setThinkingLevel(lv.level)}
+                  className={`flex flex-col items-center gap-1 rounded-lg py-1 transition ${
+                    locked
+                      ? "cursor-not-allowed opacity-30"
+                      : "hover:bg-white/10"
+                  }`}
+                  title={locked ? "OWNER専用" : lv.label}
+                >
+                  <span
+                    className="h-2.5 w-full rounded-full transition-all"
+                    style={{
+                      background: active ? segBg : "rgba(255,255,255,0.12)",
+                      boxShadow: isCurrent
+                        ? `0 0 10px ${lv.level === 10 ? "#c084fc" : lv.ui_color}`
+                        : "none",
+                      transform: isCurrent ? "scaleY(1.25)" : "none",
+                    }}
+                  />
+                  <span
+                    className={`text-[10px] font-semibold ${
+                      isCurrent
+                        ? lv.level === 10
+                          ? "rainbow-text"
+                          : "text-white"
+                        : "text-[#8e8e8e]"
+                    }`}
+                  >
+                    {lv.level === 10 ? "∞" : lv.level}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 連動レンジスライダー */}
           <input
             type="range"
             min={0}
@@ -567,20 +755,47 @@ export default function HomePage() {
             style={{
               background: isOverdrive
                 ? "linear-gradient(90deg, #ff0080, #7928ca, #0070f3, #00dfd8)"
-                : `linear-gradient(90deg, #ffffff ${
+                : `linear-gradient(90deg, #38bdf8 0%, ${levelColor} ${
                     (thinkingLevel / maxSliderLevel) * 100
-                  }%, #424242 ${(thinkingLevel / maxSliderLevel) * 100}%)`,
+                  }%, #3a3a3a ${(thinkingLevel / maxSliderLevel) * 100}%)`,
             }}
           />
 
-          <div className="mt-1.5 flex justify-between text-[10px] text-[#8e8e8e]">
-            <span>Lv.0</span>
-            <span>Lv.3</span>
-            <span>Lv.6</span>
-            <span>Lv.9</span>
-            {maxSliderLevel === 10 && <span className="rainbow-text font-bold">Lv.∞</span>}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1a1a1a] px-3 py-2 text-xs">
+            <span className="text-[#b4b4b4]">{currentThinkingSpec.description}</span>
+            <span className="shrink-0 font-semibold text-amber-300">
+              {currentModel?.base_credit_cost ?? 1} × {currentThinkingSpec.credit_multiplier} ={" "}
+              {isUnlimitedMode ? "0 cr (無限)" : `${effectiveCost} cr`}
+            </span>
           </div>
-          <p className="mt-2 text-xs text-[#b4b4b4]">{currentThinkingSpec.description}</p>
+        </div>
+      )}
+
+      {/* モデルごとの解放ツールバー（上位・特化モデルほどやれることが増える） */}
+      {currentProfile.tools.length > 0 && (
+        <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <span className="inline-flex shrink-0 items-center gap-1 px-1 text-[11px] text-[#8e8e8e]">
+            <Wand2 className="h-3 w-3" />
+            <span>{currentModel?.display_name} 機能:</span>
+          </span>
+          {currentProfile.tools.map((tool) => {
+            const active = activeToolId === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => setActiveToolId(active ? null : tool.id)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  active
+                    ? "border-white/40 bg-white text-black"
+                    : "border-white/10 bg-[#262626] text-[#d4d4d4] hover:border-white/25 hover:text-white"
+                }`}
+                title={tool.hint}
+              >
+                {tool.label}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -610,11 +825,15 @@ export default function HomePage() {
               handleSend();
             }
           }}
-          placeholder="質問してみましょう"
+          placeholder={
+            activeToolId
+              ? `【${currentProfile.tools.find((t) => t.id === activeToolId)?.label}】テーマを入力...`
+              : `${currentModel?.display_name || "astralia"} に質問してみましょう`
+          }
           className="max-h-44 w-full resize-none bg-transparent px-1.5 text-[15px] leading-6 text-[#ececec] outline-none placeholder:text-[#9b9b9b]"
         />
 
-        <div className="mt-2 flex items-center justify-between">
+        <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             {featureFlags.file_upload !== false && (
               <>
@@ -636,28 +855,63 @@ export default function HomePage() {
               </>
             )}
 
+            {/* 思考レベルトリガーボタン（レベルに応じて色＆発光が変化） */}
             {featureFlags.thinking_slider_11 !== false && (
               <button
                 type="button"
                 onClick={() => setThinkingPopoverOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
-                  thinkingPopoverOpen || thinkingLevel >= 4
-                    ? "border-white/20 bg-white/10 text-white"
-                    : "border-white/10 bg-transparent text-[#b4b4b4] hover:bg-white/5 hover:text-white"
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition"
+                style={{
+                  borderColor: isOverdrive
+                    ? "rgba(232,121,249,0.75)"
+                    : thinkingLevel > 0
+                    ? `${levelColor}88`
+                    : "rgba(255,255,255,0.12)",
+                  background: isOverdrive
+                    ? "linear-gradient(90deg, rgba(255,0,128,0.2), rgba(121,40,202,0.25), rgba(0,223,216,0.2))"
+                    : thinkingLevel > 0
+                    ? `${levelColor}20`
+                    : "transparent",
+                  color: isOverdrive
+                    ? "#ffffff"
+                    : thinkingLevel > 0
+                    ? levelColor
+                    : "#b4b4b4",
+                }}
               >
                 <Brain className="h-3.5 w-3.5" />
                 <span className={isOverdrive ? "rainbow-text font-bold" : ""}>
                   思考 {thinkingLevel === 10 ? "Lv.∞" : `Lv.${thinkingLevel}`}
+                </span>
+                <span className="hidden text-[10px] opacity-80 sm:inline">
+                  (×{currentThinkingSpec.credit_multiplier})
                 </span>
               </button>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {user && !user.is_unlimited_credits && (
-              <span className="text-[11px] text-[#8e8e8e]">{estimatedCost} cr</span>
-            )}
+            {/* 今回の消費クレジット表示 */}
+            <button
+              type="button"
+              onClick={() => setShowCreditModal(true)}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                isInsufficientCredits
+                  ? "bg-rose-500/20 text-rose-300"
+                  : isUnlimitedMode
+                  ? "bg-white/5 text-[#9b9b9b] hover:bg-white/10"
+                  : "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+              }`}
+              title="今回の消費クレジット"
+            >
+              <Zap className="h-3 w-3" />
+              <span>
+                {isUnlimitedMode
+                  ? `0 cr (通常 ${rawEstimatedCost} cr)`
+                  : `-${effectiveCost} cr`}
+              </span>
+            </button>
+
             {isStreaming ? (
               <button
                 type="button"
@@ -697,7 +951,7 @@ export default function HomePage() {
         />
       )}
 
-      {/* 左サイドバー (ChatGPT #171717) */}
+      {/* 左サイドバー */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 transform-gpu flex-col bg-[#171717] transition-transform duration-200 will-change-transform lg:static ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
@@ -778,7 +1032,7 @@ export default function HomePage() {
           )}
         </div>
 
-        <div className="border-t border-white/10 p-2.5 space-y-1">
+        <div className="space-y-1 border-t border-white/10 p-2.5">
           {user ? (
             <>
               <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-[#212121]">
@@ -795,7 +1049,9 @@ export default function HomePage() {
                     </span>
                   </div>
                   <p className="text-[11px] text-[#9b9b9b]">
-                    {user.role === "OWNER" ? "OWNER · ∞" : `${user.plan_name} · ${user.credits ?? 0} cr`}
+                    {isUnlimitedMode
+                      ? "OWNER · ∞ 無限"
+                      : `${user.plan_name} · ${currentBalance ?? 0} cr`}
                   </p>
                 </div>
               </div>
@@ -807,7 +1063,7 @@ export default function HomePage() {
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-emerald-300 hover:bg-[#212121]"
                 >
                   <Gift className="h-3.5 w-3.5" />
-                  デイリーボーナス受取
+                  デイリーボーナス受取 (+30 cr)
                 </button>
               )}
 
@@ -841,8 +1097,8 @@ export default function HomePage() {
           </div>
         )}
 
-        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between px-3 sm:px-4">
-          <div className="flex items-center gap-1 min-w-0">
+        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-2 px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               onClick={() => {
@@ -860,15 +1116,20 @@ export default function HomePage() {
               <PanelLeft className="h-5 w-5" />
             </button>
 
+            {/* モデル選択ドロップダウン（強さ・消費クレジット・能力タグ付き） */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setModelPickerOpen((v) => !v)}
-                className="flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[17px] font-semibold text-[#ececec] transition hover:bg-[#2f2f2f]"
+                className="flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-left transition hover:bg-[#2f2f2f]"
               >
-                <span className="truncate max-w-[180px] sm:max-w-none">
+                <span className="max-w-[140px] truncate text-[16px] font-semibold text-[#ececec] sm:max-w-none">
                   {currentModel?.display_name || "Astralia 1"}
                 </span>
+                <PowerBars
+                  rating={currentProfile.powerRating}
+                  color={currentProfile.accentColor}
+                />
                 <ChevronDown className="h-4 w-4 shrink-0 text-[#9b9b9b]" />
               </button>
 
@@ -878,8 +1139,8 @@ export default function HomePage() {
                     onClick={() => setModelPickerOpen(false)}
                     className="fixed inset-0 z-10"
                   />
-                  <div className="absolute left-0 z-20 mt-1.5 w-[320px] max-w-[90vw] rounded-2xl border border-white/10 bg-[#2a2a2a] p-2 shadow-2xl sm:w-[360px]">
-                    <div className="mb-2 grid grid-cols-2 rounded-xl bg-[#1f1f1f] p-1 text-xs font-medium">
+                  <div className="absolute left-0 z-20 mt-1.5 w-[350px] max-w-[92vw] rounded-2xl border border-white/10 bg-[#262626] p-2.5 shadow-2xl sm:w-[410px]">
+                    <div className="mb-2 grid grid-cols-2 rounded-xl bg-[#1a1a1a] p-1 text-xs font-medium">
                       <button
                         type="button"
                         onClick={() => setModelTab("general")}
@@ -904,10 +1165,11 @@ export default function HomePage() {
                       </button>
                     </div>
 
-                    <div className="max-h-72 space-y-0.5 overflow-y-auto pr-1">
+                    <div className="max-h-[62vh] space-y-1 overflow-y-auto pr-1">
                       {(modelTab === "general" ? generalModels : specializedModels).map(
                         (m) => {
                           const isSelected = m.model_key === selectedModelKey;
+                          const prof = getModelProfile(m.model_key);
                           return (
                             <button
                               key={m.model_key}
@@ -916,16 +1178,22 @@ export default function HomePage() {
                                 setSelectedModelKey(m.model_key);
                                 setModelPickerOpen(false);
                               }}
-                              className={`flex w-full items-start justify-between rounded-xl px-3 py-2.5 text-left transition ${
-                                isSelected ? "bg-white/10" : "hover:bg-white/5"
+                              className={`flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition ${
+                                isSelected
+                                  ? "border-white/20 bg-white/10"
+                                  : "border-transparent hover:bg-white/5"
                               }`}
                             >
-                              <div className="min-w-0 pr-2">
+                              <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-sm font-medium text-white">
+                                  <span className="text-sm font-semibold text-white">
                                     {m.display_name}
                                   </span>
-                                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-[#b4b4b4]">
+                                  <PowerBars
+                                    rating={prof.powerRating}
+                                    color={prof.accentColor}
+                                  />
+                                  <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium text-[#d4d4d4]">
                                     {m.required_plan_name}
                                   </span>
                                   {m.status !== "PUBLIC" && (
@@ -934,17 +1202,31 @@ export default function HomePage() {
                                     </span>
                                   )}
                                 </div>
-                                <p className="mt-0.5 text-xs text-[#9b9b9b]">
+                                <p className="mt-1 text-xs leading-relaxed text-[#b4b4b4]">
                                   {m.description}
                                 </p>
+                                <div className="mt-1.5 flex flex-wrap gap-1">
+                                  {prof.capabilities.map((cap) => (
+                                    <span
+                                      key={cap}
+                                      className="rounded-md bg-[#1a1a1a] px-1.5 py-0.5 text-[10px] text-[#a3a3a3]"
+                                    >
+                                      {cap}
+                                    </span>
+                                  ))}
+                                </div>
                                 {!m.can_use && m.locked_reason && (
-                                  <p className="mt-1 flex items-center gap-1 text-[10px] text-amber-300">
+                                  <p className="mt-1.5 flex items-center gap-1 text-[10px] text-amber-300">
                                     <Lock className="h-3 w-3" />
                                     {m.locked_reason}
                                   </p>
                                 )}
                               </div>
-                              <div className="mt-0.5 shrink-0">
+
+                              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold text-amber-300">
+                                  {m.base_credit_cost} cr
+                                </span>
                                 {isSelected && <Check className="h-4 w-4 text-white" />}
                               </div>
                             </button>
@@ -958,11 +1240,22 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* 右上：クレジット残高・管理パネル・API接続 */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowCreditModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
+              title="クレジット残高・消費設定"
+            >
+              <Coins className="h-3.5 w-3.5" />
+              <span>{isUnlimitedMode ? "∞ 無限" : `${currentBalance ?? 0} cr`}</span>
+            </button>
+
             {user?.role === "OWNER" && (
               <Link
                 href="/admin"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#353535]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#353535]"
               >
                 <Settings className="h-3.5 w-3.5 text-amber-400" />
                 <span className="hidden sm:inline">管理パネル</span>
@@ -972,7 +1265,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setShowApiModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-3 py-1.5 text-xs text-[#d4d4d4] transition hover:bg-[#353535]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-2.5 py-1.5 text-xs text-[#d4d4d4] transition hover:bg-[#353535]"
               title="バックエンドAPI接続設定"
             >
               <span
@@ -980,7 +1273,9 @@ export default function HomePage() {
                   backendOnline ? "bg-emerald-400" : "bg-amber-400"
                 }`}
               />
-              <span>{backendOnline ? "API接続" : "ローカル"}</span>
+              <span className="hidden sm:inline">
+                {backendOnline ? "API接続" : "ローカル"}
+              </span>
             </button>
           </div>
         </header>
@@ -995,21 +1290,30 @@ export default function HomePage() {
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {isEmpty ? (
-            <main className="flex flex-1 flex-col items-center justify-center px-4 pb-12">
+            <main className="flex flex-1 flex-col items-center justify-center px-4 pb-10">
               <div className="w-full max-w-3xl">
-                <h1 className="mb-7 text-center text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+                <div className="mb-3 flex items-center justify-center gap-2 text-xs text-[#9b9b9b]">
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-semibold"
+                    style={{
+                      backgroundColor: `${currentProfile.accentColor}22`,
+                      color: currentProfile.accentColor,
+                    }}
+                  >
+                    {currentModel?.display_name || "Meteor"} · {currentProfile.tierLabel}
+                  </span>
+                  <span>基本 {currentModel?.base_credit_cost ?? 1} cr</span>
+                </div>
+
+                <h1 className="mb-6 text-center text-2xl font-semibold tracking-tight text-white sm:text-3xl">
                   お手伝いできることはありますか？
                 </h1>
 
                 {composerElement}
 
+                {/* 選んだモデルに合わせたおすすめプロンプト */}
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  {[
-                    "あなたは誰？",
-                    "12 × 5 は？",
-                    "集中して勉強するコツ",
-                    "HTMLのサンプルコードを作って",
-                  ].map((sample) => (
+                  {currentProfile.samplePrompts.map((sample) => (
                     <button
                       key={sample}
                       type="button"
@@ -1099,7 +1403,7 @@ export default function HomePage() {
                             <button
                               type="button"
                               onClick={() => setArtifactHtml(htmlArtifact)}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#2a2a2a] px-3 py-1.5 text-xs text-white hover:bg-[#353535]"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#2a2a2a] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#353535]"
                             >
                               <Play className="h-3.5 w-3.5" />
                               プレビューを開く
@@ -1140,11 +1444,11 @@ export default function HomePage() {
           )}
 
           {artifactHtml && (
-            <div className="hidden w-[42%] flex-col border-l border-white/10 bg-[#171717] md:flex">
+            <div className="fixed inset-0 z-50 flex flex-col bg-[#171717] md:static md:w-[44%] md:border-l md:border-white/10">
               <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 text-xs font-medium">
                 <span className="flex items-center gap-1.5 text-white">
                   <Code2 className="h-4 w-4" />
-                  プレビュー
+                  ライブプレビュー
                 </span>
                 <button
                   type="button"
@@ -1158,13 +1462,110 @@ export default function HomePage() {
                 title="Astralia Artifact Preview"
                 sandbox="allow-scripts"
                 srcDoc={artifactHtml}
-                className="h-full w-full bg-white"
+                className="h-full w-full bg-[#07090f]"
               />
             </div>
           )}
         </div>
       </div>
 
+      {/* クレジット詳細・消費テスト設定モーダル */}
+      {showCreditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#242424] p-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Coins className="h-4 w-4 text-amber-400" />
+                クレジット残高・消費システム
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowCreditModal(false)}
+                className="rounded-lg p-1 text-[#9b9b9b] hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-white/10 bg-[#1a1a1a] p-4">
+              <p className="text-xs text-[#9b9b9b]">現在の残高</p>
+              <p className="mt-1 text-2xl font-bold text-amber-300">
+                {isUnlimitedMode ? "∞ 無限（OWNER）" : `${currentBalance ?? 0} cr`}
+              </p>
+              <div className="mt-3 space-y-1 border-t border-white/10 pt-2.5 text-xs text-[#b4b4b4]">
+                <div className="flex justify-between">
+                  <span>選択モデル ({currentModel?.display_name})</span>
+                  <span>{currentModel?.base_credit_cost ?? 1} cr</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>思考レベル ({currentThinkingSpec.label})</span>
+                  <span>× {currentThinkingSpec.credit_multiplier}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>イベント倍率</span>
+                  <span>× {eventEffects.credit_multiplier}</span>
+                </div>
+                <div className="flex justify-between border-t border-white/10 pt-1.5 font-semibold text-white">
+                  <span>1回の送信消費</span>
+                  <span>{isUnlimitedMode ? `0 cr (通常 ${rawEstimatedCost} cr)` : `${effectiveCost} cr`}</span>
+                </div>
+              </div>
+            </div>
+
+            {user?.role === "OWNER" && (
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-3">
+                <div>
+                  <p className="text-xs font-semibold text-white">クレジット消費テストモード</p>
+                  <p className="text-[11px] text-[#9b9b9b]">
+                    ONにするとオーナーでも残高から実際に消費して確認できます
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleOwnerSim(!ownerSimulateCredits)}
+                  className={`rounded-full px-3 py-1 text-xs font-bold transition ${
+                    ownerSimulateCredits
+                      ? "bg-amber-400 text-black"
+                      : "bg-white/10 text-[#b4b4b4]"
+                  }`}
+                >
+                  {ownerSimulateCredits ? "ON" : "OFF"}
+                </button>
+              </div>
+            )}
+
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              {(!user || ownerSimulateCredits) && (
+                <button
+                  type="button"
+                  onClick={handleRefillTestCredits}
+                  className="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/25"
+                >
+                  +50 cr チャージ
+                </button>
+              )}
+              {user && user.role !== "OWNER" && (
+                <button
+                  type="button"
+                  onClick={handleDailyBonus}
+                  className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                >
+                  デイリーボーナス (+30 cr)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowCreditModal(false)}
+                className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
+              >
+                閉じる
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 接続先API設定モーダル */}
       {showApiModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#2a2a2a] p-5 shadow-2xl">
