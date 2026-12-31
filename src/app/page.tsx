@@ -17,10 +17,8 @@ import {
   LogOut,
   Megaphone,
   PanelLeft,
-  Paperclip,
   Play,
   Plus,
-  Server,
   Settings,
   Sparkles,
   Square,
@@ -31,7 +29,6 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_THINKING_LEVELS,
-  checkBackendOnline,
   claimDailyBonus,
   deleteChat,
   fetchActiveEvents,
@@ -41,13 +38,10 @@ import {
   fetchMe,
   fetchModels,
   fetchThinkingLevels,
-  getApiBaseUrl,
-  getAuthToken,
   getCreditState,
   getModelProfile,
   refillLocalCredits,
   setAuthToken,
-  setCustomApiBaseUrl,
   streamChat,
   toggleOwnerCreditSimulation,
 } from "@/lib/api";
@@ -167,9 +161,8 @@ function PowerBars({ rating, color }: { rating: number; color: string }) {
 }
 
 export default function HomePage() {
-  const [backendOnline, setBackendOnline] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [guestCredits, setGuestCredits] = useState(50);
   const [ownerSimulateCredits, setOwnerSimulateCredits] = useState(false);
   const [ownerTestCredits, setOwnerTestCredits] = useState(100);
 
@@ -187,7 +180,6 @@ export default function HomePage() {
   const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>({
     thinking_slider_11: true,
     event_banners: true,
-    file_upload: true,
     artifacts_preview: true,
   });
 
@@ -199,10 +191,6 @@ export default function HomePage() {
   const [activeToolId, setActiveToolId] = useState<string | null>(null);
   const [thinkingLevel, setThinkingLevel] = useState(3);
   const [inputText, setInputText] = useState("");
-  const [attachedFileText, setAttachedFileText] = useState<{
-    name: string;
-    content: string;
-  } | null>(null);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -215,14 +203,11 @@ export default function HomePage() {
   const [artifactHtml, setArtifactHtml] = useState<string | null>(null);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [showApiModal, setShowApiModal] = useState(false);
   const [showCreditModal, setShowCreditModal] = useState(false);
-  const [apiUrlInput, setApiUrlInput] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -260,11 +245,10 @@ export default function HomePage() {
   }, [user, ownerSimulateCredits]);
 
   const currentBalance = useMemo(() => {
-    if (isUnlimitedMode) return null;
-    if (!user) return guestCredits;
+    if (!user || isUnlimitedMode) return null;
     if (user.role === "OWNER" && ownerSimulateCredits) return ownerTestCredits;
     return user.credits ?? 0;
-  }, [isUnlimitedMode, user, guestCredits, ownerSimulateCredits, ownerTestCredits]);
+  }, [isUnlimitedMode, user, ownerSimulateCredits, ownerTestCredits]);
 
   const rawEstimatedCost = useMemo(() => {
     if (!currentModel) return 0;
@@ -283,28 +267,22 @@ export default function HomePage() {
 
   const syncCreditState = useCallback(() => {
     const cs = getCreditState();
-    setGuestCredits(cs.guestCredits);
     setOwnerSimulateCredits(cs.ownerSimulateCredits);
     setOwnerTestCredits(cs.ownerTestCredits);
   }, []);
 
   const loadInitialData = useCallback(async () => {
-    setApiUrlInput(getApiBaseUrl());
     syncCreditState();
-    const online = await checkBackendOnline();
-    setBackendOnline(online);
-
-    const token = getAuthToken();
-    if (token) {
-      try {
-        const meRes = await fetchMe();
-        setUser(meRes.user);
-      } catch {
+    try {
+      const meRes = await fetchMe();
+      setUser(meRes.user);
+    } catch (err) {
+      if (err instanceof Error && (err.message === "UNAUTHORIZED" || err.message.includes("401"))) {
         setAuthToken(null);
-        setUser(null);
       }
-    } else {
       setUser(null);
+      window.location.replace("/login");
+      return;
     }
 
     const [modelsRes, levelsRes, eventsRes, featuresRes, chatsRes] = await Promise.all([
@@ -329,18 +307,15 @@ export default function HomePage() {
       const usable = combined.find((m) => m.can_use) || combined[0];
       return usable ? usable.model_key : "meteor";
     });
+    setAuthChecked(true);
   }, [syncCreditState]);
 
   useEffect(() => {
     loadInitialData();
   }, [loadInitialData]);
 
-  // モデル切替時に対応していないツール選択をリセット
   useEffect(() => {
-    if (
-      activeToolId &&
-      !currentProfile.tools.some((t) => t.id === activeToolId)
-    ) {
+    if (activeToolId && !currentProfile.tools.some((t) => t.id === activeToolId)) {
       setActiveToolId(null);
     }
   }, [currentProfile, activeToolId]);
@@ -426,7 +401,6 @@ export default function HomePage() {
 
   function handleRefillTestCredits() {
     const res = refillLocalCredits(50);
-    setGuestCredits(res.guestCredits);
     setOwnerTestCredits(res.ownerTestCredits);
     if (user && res.userCredits !== null) {
       setUser({ ...user, credits: res.userCredits });
@@ -436,22 +410,7 @@ export default function HomePage() {
 
   function handleLogout() {
     setAuthToken(null);
-    setUser(null);
-    setActiveChatId(null);
-    setMessages([]);
-    loadInitialData();
-  }
-
-  function handleFileAttach(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || "").slice(0, 3000);
-      setAttachedFileText({ name: file.name, content: text });
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+    window.location.replace("/login");
   }
 
   async function handleCopy(id: string, text: string) {
@@ -466,7 +425,7 @@ export default function HomePage() {
 
   async function handleSend(overrideText?: string) {
     const rawText = (overrideText ?? inputText).trim();
-    if (!rawText || isStreaming) return;
+    if (!rawText || isStreaming || !user) return;
 
     if (currentModel && !currentModel.can_use) {
       showToast(currentModel.locked_reason || "このモデルは利用できません。");
@@ -475,15 +434,11 @@ export default function HomePage() {
 
     if (isInsufficientCredits) {
       showToast(
-        `クレジット不足です（必要: ${effectiveCost} cr / 残高: ${currentBalance} cr）。右上のクレジットからチャージできます。`
+        `クレジット不足です（必要: ${effectiveCost} cr / 残高: ${currentBalance} cr）。`
       );
       setShowCreditModal(true);
       return;
     }
-
-    const fullPrompt = attachedFileText
-      ? `${rawText}\n\n[添付ファイル: ${attachedFileText.name}]\n${attachedFileText.content}`
-      : rawText;
 
     const userMsgId = `u-${Date.now()}`;
     const assistantMsgId = `a-${Date.now() + 1}`;
@@ -494,7 +449,7 @@ export default function HomePage() {
       {
         id: userMsgId,
         role: "user",
-        content: fullPrompt,
+        content: rawText,
         thinking_content: "",
         model_key: selectedModelKey,
         thinking_level: thinkingLevel,
@@ -515,7 +470,6 @@ export default function HomePage() {
     ]);
 
     setInputText("");
-    setAttachedFileText(null);
     setModelPickerOpen(false);
     setThinkingPopoverOpen(false);
     setIsStreaming(true);
@@ -529,14 +483,14 @@ export default function HomePage() {
           chat_id: activeChatId,
           model_key: selectedModelKey,
           thinking_level: thinkingLevel,
-          message: fullPrompt,
+          message: rawText,
           tool_id: activeToolId,
         },
         {
           onSession: (data) => {
             setActiveChatId(data.chat_id);
             syncCreditState();
-            if (user && !data.is_unlimited_credits && user.role !== "OWNER") {
+            if (!data.is_unlimited_credits && user.role !== "OWNER") {
               setUser((prev) =>
                 prev
                   ? {
@@ -620,20 +574,21 @@ export default function HomePage() {
     setIsStreaming(false);
   }
 
-  function handleSaveApiModal() {
-    setCustomApiBaseUrl(apiUrlInput);
-    setShowApiModal(false);
-    loadInitialData();
+  if (!authChecked || !user) {
+    return (
+      <div className="flex h-[100dvh] items-center justify-center bg-[#212121] text-xs text-[#9b9b9b]">
+        認証情報を確認しています...
+      </div>
+    );
   }
 
-  const maxSliderLevel = user?.role === "OWNER" ? 10 : 9;
+  const maxSliderLevel = user.role === "OWNER" ? 10 : 9;
   const isOverdrive = thinkingLevel === 10;
   const isEmpty = messages.length === 0;
   const levelColor = isOverdrive ? "#c084fc" : currentThinkingSpec.ui_color;
 
   const composerElement = (
     <div className="relative mx-auto w-full max-w-3xl">
-      {/* 11段階カラー発光 思考レベルパネル */}
       {thinkingPopoverOpen && featureFlags.thinking_slider_11 !== false && (
         <div
           className="absolute bottom-full left-0 z-30 mb-3 w-full max-w-lg rounded-2xl border bg-[#242424] p-4 shadow-2xl"
@@ -694,10 +649,9 @@ export default function HomePage() {
             </button>
           </div>
 
-          {/* 11セグメントのカラー発光プログレスバー */}
           <div className="mb-2.5 grid grid-cols-11 gap-1">
             {thinkingLevels.map((lv) => {
-              const locked = lv.level === 10 && user?.role !== "OWNER";
+              const locked = lv.level === 10 && user.role !== "OWNER";
               const active = lv.level <= thinkingLevel;
               const isCurrent = lv.level === thinkingLevel;
               const segBg =
@@ -711,9 +665,7 @@ export default function HomePage() {
                   disabled={locked}
                   onClick={() => setThinkingLevel(lv.level)}
                   className={`flex flex-col items-center gap-1 rounded-lg py-1 transition ${
-                    locked
-                      ? "cursor-not-allowed opacity-30"
-                      : "hover:bg-white/10"
+                    locked ? "cursor-not-allowed opacity-30" : "hover:bg-white/10"
                   }`}
                   title={locked ? "OWNER専用" : lv.label}
                 >
@@ -743,7 +695,6 @@ export default function HomePage() {
             })}
           </div>
 
-          {/* 連動レンジスライダー */}
           <input
             type="range"
             min={0}
@@ -771,7 +722,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* モデルごとの解放ツールバー（上位・特化モデルほどやれることが増える） */}
       {currentProfile.tools.length > 0 && (
         <div className="mb-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
           <span className="inline-flex shrink-0 items-center gap-1 px-1 text-[11px] text-[#8e8e8e]">
@@ -799,20 +749,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {attachedFileText && (
-        <div className="mb-2 inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#2f2f2f] px-3 py-1.5 text-xs text-[#ececec]">
-          <Paperclip className="h-3.5 w-3.5 text-[#b4b4b4]" />
-          <span className="max-w-[200px] truncate">{attachedFileText.name}</span>
-          <button
-            type="button"
-            onClick={() => setAttachedFileText(null)}
-            className="text-[#9b9b9b] hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
       <div className="rounded-[28px] border border-white/10 bg-[#2f2f2f] px-3.5 pb-2.5 pt-3 shadow-[0_4px_24px_rgba(0,0,0,0.28)] transition focus-within:border-white/20">
         <textarea
           ref={textareaRef}
@@ -835,27 +771,6 @@ export default function HomePage() {
 
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            {featureFlags.file_upload !== false && (
-              <>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".txt,.csv,.md,.json,.py,.js,.html"
-                  onChange={handleFileAttach}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-[#b4b4b4] transition hover:bg-white/10 hover:text-white"
-                  title="ファイルを添付"
-                >
-                  <Plus className="h-5 w-5" />
-                </button>
-              </>
-            )}
-
-            {/* 思考レベルトリガーボタン（レベルに応じて色＆発光が変化） */}
             {featureFlags.thinking_slider_11 !== false && (
               <button
                 type="button"
@@ -891,7 +806,6 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* 今回の消費クレジット表示 */}
             <button
               type="button"
               onClick={() => setShowCreditModal(true)}
@@ -929,7 +843,7 @@ export default function HomePage() {
                 className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
                   inputText.trim()
                     ? "bg-white text-black hover:bg-white/90"
-                    : "bg-[#676767] text-[#2f2f2f] cursor-not-allowed"
+                    : "cursor-not-allowed bg-[#676767] text-[#2f2f2f]"
                 }`}
                 title="送信"
               >
@@ -951,7 +865,6 @@ export default function HomePage() {
         />
       )}
 
-      {/* 左サイドバー */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 transform-gpu flex-col bg-[#171717] transition-transform duration-200 will-change-transform lg:static ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
@@ -990,7 +903,7 @@ export default function HomePage() {
             <span>新しいチャット</span>
           </button>
 
-          {user?.role === "OWNER" && (
+          {user.role === "OWNER" && (
             <Link
               href="/admin"
               className="mt-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-[#ececec] transition hover:bg-[#212121]"
@@ -1033,61 +946,49 @@ export default function HomePage() {
         </div>
 
         <div className="space-y-1 border-t border-white/10 p-2.5">
-          {user ? (
-            <>
-              <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-[#212121]">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2f2f2f] text-xs font-semibold text-white">
-                  {user.username.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    {user.role === "OWNER" && (
-                      <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                    )}
-                    <span className="truncate text-sm font-medium text-white">
-                      {user.username}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#9b9b9b]">
-                    {isUnlimitedMode
-                      ? "OWNER · ∞ 無限"
-                      : `${user.plan_name} · ${currentBalance ?? 0} cr`}
-                  </p>
-                </div>
+          <div className="flex items-center gap-2.5 rounded-xl px-2.5 py-2 hover:bg-[#212121]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2f2f2f] text-xs font-semibold text-white">
+              {user.username.slice(0, 1).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                {user.role === "OWNER" && (
+                  <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                )}
+                <span className="truncate text-sm font-medium text-white">
+                  {user.username}
+                </span>
               </div>
+              <p className="text-[11px] text-[#9b9b9b]">
+                {isUnlimitedMode
+                  ? "OWNER · ∞ 無限"
+                  : `${user.plan_name} · ${currentBalance ?? 0} cr`}
+              </p>
+            </div>
+          </div>
 
-              {!user.is_unlimited_credits && (
-                <button
-                  type="button"
-                  onClick={handleDailyBonus}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-emerald-300 hover:bg-[#212121]"
-                >
-                  <Gift className="h-3.5 w-3.5" />
-                  デイリーボーナス受取 (+30 cr)
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-[#9b9b9b] hover:bg-[#212121] hover:text-white"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                ログアウト
-              </button>
-            </>
-          ) : (
-            <Link
-              href="/login"
-              className="flex w-full items-center justify-center rounded-xl bg-white py-2.5 text-xs font-semibold text-black transition hover:bg-white/90"
+          {!user.is_unlimited_credits && (
+            <button
+              type="button"
+              onClick={handleDailyBonus}
+              className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-emerald-300 hover:bg-[#212121]"
             >
-              新規登録 / ログイン
-            </Link>
+              <Gift className="h-3.5 w-3.5" />
+              デイリーボーナス受取 (+30 cr)
+            </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-[#9b9b9b] hover:bg-[#212121] hover:text-white"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            ログアウト
+          </button>
         </div>
       </aside>
 
-      {/* メインエリア */}
       <div className="flex min-w-0 flex-1 flex-col">
         {featureFlags.event_banners !== false && events.length > 0 && (
           <div className="flex flex-wrap items-center justify-center gap-2 border-b border-white/10 bg-[#1a1a1a] px-4 py-1.5 text-xs text-[#d4d4d4]">
@@ -1116,7 +1017,6 @@ export default function HomePage() {
               <PanelLeft className="h-5 w-5" />
             </button>
 
-            {/* モデル選択ドロップダウン（強さ・消費クレジット・能力タグ付き） */}
             <div className="relative">
               <button
                 type="button"
@@ -1240,7 +1140,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* 右上：クレジット残高・管理パネル・API接続 */}
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -1252,7 +1151,7 @@ export default function HomePage() {
               <span>{isUnlimitedMode ? "∞ 無限" : `${currentBalance ?? 0} cr`}</span>
             </button>
 
-            {user?.role === "OWNER" && (
+            {user.role === "OWNER" && (
               <Link
                 href="/admin"
                 className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-[#353535]"
@@ -1261,22 +1160,6 @@ export default function HomePage() {
                 <span className="hidden sm:inline">管理パネル</span>
               </Link>
             )}
-
-            <button
-              type="button"
-              onClick={() => setShowApiModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#2a2a2a] px-2.5 py-1.5 text-xs text-[#d4d4d4] transition hover:bg-[#353535]"
-              title="バックエンドAPI接続設定"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  backendOnline ? "bg-emerald-400" : "bg-amber-400"
-                }`}
-              />
-              <span className="hidden sm:inline">
-                {backendOnline ? "API接続" : "ローカル"}
-              </span>
-            </button>
           </div>
         </header>
 
@@ -1311,7 +1194,6 @@ export default function HomePage() {
 
                 {composerElement}
 
-                {/* 選んだモデルに合わせたおすすめプロンプト */}
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   {currentProfile.samplePrompts.map((sample) => (
                     <button
@@ -1469,7 +1351,6 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* クレジット詳細・消費テスト設定モーダル */}
       {showCreditModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#242424] p-5 shadow-2xl">
@@ -1507,12 +1388,16 @@ export default function HomePage() {
                 </div>
                 <div className="flex justify-between border-t border-white/10 pt-1.5 font-semibold text-white">
                   <span>1回の送信消費</span>
-                  <span>{isUnlimitedMode ? `0 cr (通常 ${rawEstimatedCost} cr)` : `${effectiveCost} cr`}</span>
+                  <span>
+                    {isUnlimitedMode
+                      ? `0 cr (通常 ${rawEstimatedCost} cr)`
+                      : `${effectiveCost} cr`}
+                  </span>
                 </div>
               </div>
             </div>
 
-            {user?.role === "OWNER" && (
+            {user.role === "OWNER" && (
               <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#1a1a1a] px-3.5 py-3">
                 <div>
                   <p className="text-xs font-semibold text-white">クレジット消費テストモード</p>
@@ -1535,7 +1420,7 @@ export default function HomePage() {
             )}
 
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-              {(!user || ownerSimulateCredits) && (
+              {ownerSimulateCredits && user.role === "OWNER" && (
                 <button
                   type="button"
                   onClick={handleRefillTestCredits}
@@ -1544,7 +1429,7 @@ export default function HomePage() {
                   +50 cr チャージ
                 </button>
               )}
-              {user && user.role !== "OWNER" && (
+              {user.role !== "OWNER" && (
                 <button
                   type="button"
                   onClick={handleDailyBonus}
@@ -1559,58 +1444,6 @@ export default function HomePage() {
                 className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
               >
                 閉じる
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 接続先API設定モーダル */}
-      {showApiModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#2a2a2a] p-5 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Server className="h-4 w-4" />
-                バックエンドAPI接続設定
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowApiModal(false)}
-                className="rounded-lg p-1 text-[#9b9b9b] hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-[#b4b4b4]">
-              Hugging Face Spaces のURLを入力すると本番サーバーに接続します。空欄のまま保存するとローカルDBモードで動作します。
-            </p>
-            <input
-              type="url"
-              value={apiUrlInput}
-              onChange={(e) => setApiUrlInput(e.target.value)}
-              placeholder="https://あなたの名前-astralia-api.hf.space"
-              className="mt-3 w-full rounded-xl border border-white/15 bg-[#1c1c1c] px-3.5 py-2.5 text-sm text-white outline-none focus:border-white/40"
-            />
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setApiUrlInput("");
-                  setCustomApiBaseUrl("");
-                  setShowApiModal(false);
-                  loadInitialData();
-                }}
-                className="rounded-xl px-3 py-2 text-xs text-[#b4b4b4] hover:text-white"
-              >
-                ローカルに戻す
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveApiModal}
-                className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90"
-              >
-                保存して接続
               </button>
             </div>
           </div>
