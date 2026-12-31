@@ -7,9 +7,11 @@ import {
   Cpu,
   Crown,
   FlaskConical,
+  KeyRound,
   Megaphone,
   Plus,
   RefreshCw,
+  Server,
   Trash2,
   Upload,
   Users,
@@ -30,7 +32,12 @@ import {
   adminUpdateModel,
   adminUpdateUser,
   adminUploadCheckpoint,
+  checkBackendOnline,
   fetchMe,
+  getAdminApiCode,
+  getApiBaseUrl,
+  setAdminApiCode,
+  setCustomApiBaseUrl,
 } from "@/lib/api";
 import {
   AIModelItem,
@@ -40,7 +47,7 @@ import {
   UserProfile,
 } from "@/lib/types";
 
-type AdminTab = "models" | "events" | "features" | "users";
+type AdminTab = "models" | "events" | "features" | "users" | "api";
 
 export default function AdminDashboardPage() {
   const [authorized, setAuthorized] = useState<boolean | null>(null);
@@ -52,6 +59,11 @@ export default function AdminDashboardPage() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // API・システム設定（管理パネル限定）
+  const [apiUrlInput, setApiUrlInput] = useState("");
+  const [apiCodeInput, setApiCodeInput] = useState("");
+  const [backendOnline, setBackendOnline] = useState(false);
 
   const [newModel, setNewModel] = useState({
     model_key: "",
@@ -81,7 +93,7 @@ export default function AdminDashboardPage() {
 
   const showNotice = (msg: string) => {
     setNotice(msg);
-    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3500);
+    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3800);
   };
 
   const refreshAll = useCallback(async () => {
@@ -93,14 +105,18 @@ export default function AdminDashboardPage() {
         return;
       }
       setAuthorized(true);
+      setApiUrlInput(getApiBaseUrl());
+      setApiCodeInput(getAdminApiCode());
 
-      const [st, md, ev, ft, us] = await Promise.all([
+      const [online, st, md, ev, ft, us] = await Promise.all([
+        checkBackendOnline(),
         adminFetchStats(),
         adminFetchModels(),
         adminFetchEvents(),
         adminFetchFeatures(),
         adminFetchUsers(),
       ]);
+      setBackendOnline(online);
       setStats(st);
       setModels(md.models);
       setEvents(ev.events);
@@ -116,6 +132,22 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  async function handleSaveApiSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setCustomApiBaseUrl(apiUrlInput);
+    setAdminApiCode(apiCodeInput);
+    const online = await checkBackendOnline();
+    setBackendOnline(online);
+    showNotice(
+      online
+        ? "API設定を保存し、本番バックエンドへの接続を確認しました。"
+        : apiUrlInput.trim()
+        ? "API設定を保存しました（サーバー応答待ち・ローカルDB待機中）。"
+        : "ローカルモードに切り替えました。"
+    );
+    await refreshAll();
+  }
 
   async function handleCreateModel(e: React.FormEvent) {
     e.preventDefault();
@@ -178,7 +210,7 @@ export default function AdminDashboardPage() {
     if (!file) return;
     try {
       const res = await adminUploadCheckpoint(file);
-      showNotice(`登録完了: ${res.filename} (${res.size_mb} MB)`);
+      showNotice(`アップロード登録完了: ${res.filename} (${res.size_mb} MB)`);
       await refreshAll();
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "アップロード失敗");
@@ -242,22 +274,16 @@ export default function AdminDashboardPage() {
     return (
       <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#212121] px-4 text-center">
         <Crown className="mb-3 h-9 w-9 text-amber-400" />
-        <h1 className="text-xl font-semibold text-white">オーナー専用アドミンパネル</h1>
+        <h1 className="text-xl font-semibold text-white">アクセス権限がありません</h1>
         <p className="mt-2 max-w-sm text-xs leading-relaxed text-[#9b9b9b]">
-          まずはログイン画面から1人目のアカウントを新規登録してください（自動でOWNERになります）。
+          管理パネルは OWNER アカウントでログインしている場合のみ開けます。
         </p>
         <div className="mt-5 flex gap-2.5">
           <Link
             href="/login"
             className="rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-black hover:bg-white/90"
           >
-            新規登録 / ログインへ
-          </Link>
-          <Link
-            href="/"
-            className="rounded-xl border border-white/15 bg-[#2a2a2a] px-4 py-2.5 text-xs text-white hover:bg-[#333333]"
-          >
-            チャットへ戻る
+            ログインへ
           </Link>
         </div>
       </div>
@@ -281,7 +307,7 @@ export default function AdminDashboardPage() {
                 astralia アドミンパネル
               </h1>
               <p className="text-[11px] text-[#9b9b9b]">
-                利用可能モデル・プラン制限・イベント・機能・ユーザー管理
+                モデル・ファイルアップロード・API接続・イベント・ユーザー管理（オーナー専用）
               </p>
             </div>
           </div>
@@ -327,9 +353,14 @@ export default function AdminDashboardPage() {
               </p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-[#171717] p-4">
-              <p className="text-[11px] text-[#9b9b9b]">登録済み .pt 重み</p>
-              <p className="mt-1 text-2xl font-semibold text-white">
-                {stats.checkpoints.weights.length}
+              <p className="text-[11px] text-[#9b9b9b]">バックエンド状態</p>
+              <p className="mt-1.5 flex items-center gap-2 text-sm font-semibold">
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    backendOnline ? "bg-emerald-400" : "bg-amber-400"
+                  }`}
+                />
+                <span>{backendOnline ? "本番API接続中" : "ローカルDB"}</span>
               </p>
             </div>
           </div>
@@ -337,7 +368,8 @@ export default function AdminDashboardPage() {
 
         <div className="mb-6 flex flex-wrap gap-2">
           {[
-            { id: "models", label: "モデル利用設定", icon: Cpu },
+            { id: "models", label: "モデル・ファイル管理", icon: Cpu },
+            { id: "api", label: "API・接続設定", icon: Server },
             { id: "events", label: "イベント設定", icon: Megaphone },
             { id: "features", label: "機能ON/OFF", icon: FlaskConical },
             { id: "users", label: "ユーザー管理", icon: Users },
@@ -361,25 +393,25 @@ export default function AdminDashboardPage() {
           })}
         </div>
 
-        {/* 1. モデル利用設定タブ */}
+        {/* 1. モデル・ファイル管理タブ（ファイルアップはこの管理パネル専用） */}
         {activeTab === "models" && (
           <div className="space-y-5">
             <div className="rounded-2xl border border-white/10 bg-[#171717] p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-white">
-                    学習済み重みファイル (.pt / .json)
+                    ファイルアップロード（オーナー専用）
                   </h2>
                   <p className="mt-0.5 text-xs text-[#9b9b9b]">
-                    Colabで学習したモデルを登録できます。
+                    学習済み重み（.pt）・トークナイザー（.json）などのアップロードはここからのみ実行できます。
                   </p>
                 </div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-white/90">
                   <Upload className="h-4 w-4" />
-                  ファイルを追加
+                  ファイルをアップロード
                   <input
                     type="file"
-                    accept=".pt,.json"
+                    accept=".pt,.json,.txt,.csv,.md"
                     onChange={handleUploadWeight}
                     className="hidden"
                   />
@@ -503,7 +535,6 @@ export default function AdminDashboardPage() {
               </div>
             </form>
 
-            {/* 既存モデルごとの利用権限・公開状態・クレジット制御 */}
             <div className="space-y-2.5">
               {models.map((m) => (
                 <div
@@ -532,7 +563,6 @@ export default function AdminDashboardPage() {
                         )
                       }
                       className="rounded-lg border border-white/10 bg-[#242424] px-2.5 py-1.5 text-xs text-white"
-                      title="利用可能プラン"
                     >
                       <option value={1}>FREE〜</option>
                       <option value={2}>PLUS〜</option>
@@ -603,7 +633,80 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* 2. イベント設定タブ */}
+        {/* 2. API・接続設定タブ（オーナー専用） */}
+        {activeTab === "api" && (
+          <form
+            onSubmit={handleSaveApiSettings}
+            className="space-y-4 rounded-2xl border border-white/10 bg-[#171717] p-5"
+          >
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Server className="h-4 w-4 text-amber-400" />
+                バックエンドAPI・認証コード設定（オーナー専用）
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#9b9b9b]">
+                Hugging Face Spaces（Supabase連携済み）のURLとAPIコードを設定します。全ユーザー共通で確実に本番DBへ繋ぐ場合は、Vercel の環境変数{" "}
+                <code className="rounded bg-white/10 px-1 py-0.5 text-white">
+                  NEXT_PUBLIC_API_URL
+                </code>{" "}
+                にも同じURLを設定してください。
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[#d4d4d4]">
+                バックエンドAPI URL（Hugging Face Spaces）
+              </label>
+              <input
+                type="url"
+                value={apiUrlInput}
+                onChange={(e) => setApiUrlInput(e.target.value)}
+                placeholder="https://あなたの名前-astralia-api.hf.space"
+                className="w-full rounded-xl border border-white/10 bg-[#242424] px-3.5 py-2.5 text-sm text-white outline-none focus:border-white/35"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#d4d4d4]">
+                <KeyRound className="h-3.5 w-3.5" />
+                APIアクセスコード / シークレットキー（任意）
+              </label>
+              <input
+                type="password"
+                value={apiCodeInput}
+                onChange={(e) => setApiCodeInput(e.target.value)}
+                placeholder="バックエンドで保護キーを使う場合に入力"
+                className="w-full rounded-xl border border-white/10 bg-[#242424] px-3.5 py-2.5 text-sm text-white outline-none focus:border-white/35"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  setApiUrlInput("");
+                  setApiCodeInput("");
+                  setCustomApiBaseUrl("");
+                  setAdminApiCode("");
+                  setBackendOnline(false);
+                  showNotice("API設定をクリアし、ローカルDBモードへ戻しました。");
+                }}
+                className="rounded-xl border border-white/10 bg-[#242424] px-4 py-2 text-xs text-[#b4b4b4] hover:text-white"
+              >
+                設定をクリア
+              </button>
+
+              <button
+                type="submit"
+                className="rounded-xl bg-white px-5 py-2 text-xs font-semibold text-black hover:bg-white/90"
+              >
+                保存して接続確認
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* 3. イベント設定タブ */}
         {activeTab === "events" && (
           <div className="space-y-5">
             <form
@@ -732,7 +835,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* 3. 機能ON/OFFタブ */}
+        {/* 4. 機能ON/OFFタブ */}
         {activeTab === "features" && (
           <div className="space-y-2.5">
             {features.map((fl) => (
@@ -773,7 +876,7 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-        {/* 4. ユーザー管理タブ */}
+        {/* 5. ユーザー管理タブ */}
         {activeTab === "users" && (
           <div className="space-y-5">
             <form
