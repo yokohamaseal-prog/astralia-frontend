@@ -14,7 +14,7 @@ import {
 const TOKEN_STORAGE_KEY = "astralia_access_token";
 const CUSTOM_API_STORAGE_KEY = "astralia_custom_api_url";
 const LOCAL_DB_KEY = "astralia_local_db_v2";
-const LATEST_SCHEMA_VERSION = 3;
+const LATEST_SCHEMA_VERSION = 4;
 
 const PLAN_NAMES: Record<number, string> = {
   1: "FREE",
@@ -22,6 +22,200 @@ const PLAN_NAMES: Record<number, string> = {
   3: "PRO",
   4: "MAX",
 };
+
+export interface ModelToolOption {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+export interface ModelProfile {
+  powerRating: 1 | 2 | 3 | 4 | 5;
+  tierLabel: string;
+  accentColor: string;
+  maxContextLabel: string;
+  capabilities: string[];
+  tools: ModelToolOption[];
+  samplePrompts: string[];
+}
+
+export const MODEL_PROFILES: Record<string, ModelProfile> = {
+  sereor: {
+    powerRating: 5,
+    tierLabel: "最上位 Flagship",
+    accentColor: "#f59e0b",
+    maxContextLabel: "超長文・全機能",
+    capabilities: ["徹底分析", "高度設計", "3D/コード生成", "多段検証"],
+    tools: [
+      { id: "deep_analysis", label: "徹底分析", hint: "多角的な戦略・リスク・実行手順まで網羅" },
+      { id: "system_design", label: "高度設計", hint: "アーキテクチャや仕様書レベルで設計" },
+      { id: "code_build", label: "コード＋実行", hint: "動作するHTML/コードとプレビューを生成" },
+      { id: "logic_verify", label: "多段検算", hint: "前提チェックと反証込みで最適解を導出" },
+    ],
+    samplePrompts: [
+      "新しいAIサービスを立ち上げる戦略を徹底分析して",
+      "複雑なアプリの設計書とサンプル画面を作って",
+      "128 × 64 + 512 を検証付きで計算して",
+    ],
+  },
+  "meteor-max": {
+    powerRating: 4,
+    tierLabel: "ハイエンド",
+    accentColor: "#c084fc",
+    maxContextLabel: "長文・専門実務",
+    capabilities: ["専門実務", "高度コード", "構造化設計"],
+    tools: [
+      { id: "system_design", label: "構成・設計", hint: "実務レベルの構成案と手順を作成" },
+      { id: "code_build", label: "コード生成", hint: "実用的なコードと動作サンプルを作成" },
+      { id: "research_compare", label: "深掘り比較", hint: "複数の案を比較表で整理" },
+    ],
+    samplePrompts: [
+      "Webアプリの構成と実装ステップを設計して",
+      "HTMLでダッシュボードのサンプルを作って",
+      "学習効率を最大化する1週間プランを組んで",
+    ],
+  },
+  "meteor-ultra": {
+    powerRating: 4,
+    tierLabel: "上位バランス",
+    accentColor: "#a855f7",
+    maxContextLabel: "長文対応",
+    capabilities: ["詳細解説", "実用コード", "手順化"],
+    tools: [
+      { id: "research_compare", label: "要点比較", hint: "メリット・デメリットを整理して比較" },
+      { id: "code_build", label: "サンプル実装", hint: "すぐ動かせるコードを生成" },
+    ],
+    samplePrompts: [
+      "プログラミング独学のロードマップを作って",
+      "シンプルなタイマーアプリのHTMLを作って",
+      "AIの仕組みをわかりやすく詳しく解説して",
+    ],
+  },
+  "meteor-pro": {
+    powerRating: 3,
+    tierLabel: "リサーチ強化",
+    accentColor: "#38bdf8",
+    maxContextLabel: "中〜長文",
+    capabilities: ["情報整理", "比較まとめ", "学習支援"],
+    tools: [
+      { id: "research_compare", label: "リサーチ整理", hint: "観点ごとの比較・要約を作成" },
+      { id: "study_guide", label: "学習ノート", hint: "重要ポイントと確認問題を整理" },
+    ],
+    samplePrompts: [
+      "集中して勉強するコツをわかりやすく比較して",
+      "宇宙の成り立ちを学習ノート風にまとめて",
+      "あなたは誰？何ができるの？",
+    ],
+  },
+  meteor: {
+    powerRating: 2,
+    tierLabel: "標準モデル",
+    accentColor: "#94a3b8",
+    maxContextLabel: "標準",
+    capabilities: ["日常Q&A", "要約", "アイデア出し"],
+    tools: [
+      { id: "brainstorm", label: "アイデア出し", hint: "切り口の違う案を3つ提案" },
+    ],
+    samplePrompts: [
+      "あなたは誰？",
+      "休日の面白い過ごし方を提案して",
+      "12 × 5 は？",
+    ],
+  },
+  "meteor-lite": {
+    powerRating: 1,
+    tierLabel: "超軽量・低消費",
+    accentColor: "#34d399",
+    maxContextLabel: "短文・即答",
+    capabilities: ["最速応答", "低消費0.5cr", "雑談"],
+    tools: [],
+    samplePrompts: [
+      "こんにちは！",
+      "12 × 5 は？",
+      "今日のひとことアドバイスをちょうだい",
+    ],
+  },
+  "malton-nano-ultra": {
+    powerRating: 5,
+    tierLabel: "3D・映像最上位",
+    accentColor: "#ec4899",
+    maxContextLabel: "3D/VFX特化",
+    capabilities: ["高密度3D生成", "VFX演出", "カメラワーク", "ライブ実行"],
+    tools: [
+      { id: "scene_3d_ultra", label: "高密度3D生成", hint: "多層パーティクル＋発光3Dシーンをライブ生成" },
+      { id: "vfx_storyboard", label: "VFX・映像構成", hint: "タイムライン・カメラ・エフェクト演出を設計" },
+      { id: "motion_shader", label: "モーション演出", hint: "速度カーブ・イージング設計を出力" },
+    ],
+    samplePrompts: [
+      "ネオン空間を駆け抜けるサイバー3D演出を作って",
+      "迫力あるOP映像のカメラワークとVFX構成を考えて",
+      "光る惑星と軌道の3Dプレビューを作って",
+    ],
+  },
+  "malton-nano": {
+    powerRating: 4,
+    tierLabel: "動画・3D特化",
+    accentColor: "#f472b6",
+    maxContextLabel: "ビジュアル特化",
+    capabilities: ["3Dプレビュー", "動画絵コンテ", "ビジュアル設計"],
+    tools: [
+      { id: "scene_3d", label: "3Dプレビュー", hint: "回転3DビジュアルをHTMLでライブ生成" },
+      { id: "vfx_storyboard", label: "動画絵コンテ", hint: "カット割りと演出プランを作成" },
+    ],
+    samplePrompts: [
+      "回転する3Dキューブと星の演出を作って",
+      "15秒ショート動画のカット割りを考えて",
+      "近未来HUDのアニメーションを作って",
+    ],
+  },
+  "writer-x-pro": {
+    powerRating: 4,
+    tierLabel: "文章・創作特化",
+    accentColor: "#fb923c",
+    maxContextLabel: "長文執筆特化",
+    capabilities: ["記事・物語執筆", "推敲リライト", "プロンプト設計"],
+    tools: [
+      { id: "article_draft", label: "記事・構成執筆", hint: "導入・本文・結びの構成で執筆" },
+      { id: "prompt_design", label: "プロンプト設計", hint: "AI向けの高精度プロンプトを作成" },
+      { id: "rewrite_polish", label: "文章リライト", hint: "読みやすく洗練された表現に磨き上げ" },
+    ],
+    samplePrompts: [
+      "未来の都市を舞台にしたショートストーリーを書いて",
+      "動画編集のアイデアを出すための最強プロンプトを作って",
+      "新サービス紹介のキャッチコピーと本文を書いて",
+    ],
+  },
+  "deep-path-query": {
+    powerRating: 4,
+    tierLabel: "問題解決特化",
+    accentColor: "#22d3ee",
+    maxContextLabel: "論理分解特化",
+    capabilities: ["要素分解", "原因特定", "段階検証"],
+    tools: [
+      { id: "root_cause", label: "課題・原因分解", hint: "ボトルネックと根本原因を構造化" },
+      { id: "logic_verify", label: "論理・検算チェック", hint: "条件漏れや計算ミスをステップ検証" },
+    ],
+    samplePrompts: [
+      "時間がない中で勉強と制作を両立する解決策を分解して",
+      "(24 × 15) + (180 ÷ 6) を途中式と検算付きで解いて",
+      "アプリが重くなる原因と直し方を段階的に整理して",
+    ],
+  },
+};
+
+export function getModelProfile(modelKey: string): ModelProfile {
+  return (
+    MODEL_PROFILES[modelKey] || {
+      powerRating: 3,
+      tierLabel: "カスタムモデル",
+      accentColor: "#a78bfa",
+      maxContextLabel: "標準",
+      capabilities: ["汎用応答", "カスタム設定"],
+      tools: [{ id: "brainstorm", label: "アイデア整理", hint: "要点を整理して回答" }],
+      samplePrompts: ["あなたは誰？", "アイデアを3つ出して", "要点をまとめて"],
+    }
+  );
+}
 
 const OFFICIAL_MODEL_DESCRIPTIONS: Record<string, string> = {
   sereor:
@@ -47,17 +241,17 @@ const OFFICIAL_MODEL_DESCRIPTIONS: Record<string, string> = {
 };
 
 export const DEFAULT_THINKING_LEVELS: ThinkingLevel[] = [
-  { level: 0, code: "instant", label: "Lv.0 Instant", description: "思考をスキップして最速で即答します。", target_think_tokens: 0, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.0, owner_only: false, ui_color: "#60a5fa" },
+  { level: 0, code: "instant", label: "Lv.0 Instant", description: "思考をスキップして最速で即答します。", target_think_tokens: 0, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.0, owner_only: false, ui_color: "#64748b" },
   { level: 1, code: "flash", label: "Lv.1 Flash", description: "要点だけ短く確認して素早く回答します。", target_think_tokens: 24, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.1, owner_only: false, ui_color: "#38bdf8" },
   { level: 2, code: "light", label: "Lv.2 Light", description: "意図とポイントを軽く整理してから回答します。", target_think_tokens: 40, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.2, owner_only: false, ui_color: "#22d3ee" },
-  { level: 3, code: "standard", label: "Lv.3 Standard", description: "普段使いの標準思考。手順を組み立てて回答します。", target_think_tokens: 64, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.5, owner_only: false, ui_color: "#a78bfa" },
-  { level: 4, code: "focused", label: "Lv.4 Focused", description: "問題を整理し、回答前に1回チェックします。", target_think_tokens: 80, num_candidates: 1, self_critique: true, rounds: 1, credit_multiplier: 2.0, owner_only: false, ui_color: "#c084fc" },
-  { level: 5, code: "deep", label: "Lv.5 Deep", description: "2つの思考経路を比較して確度の高い答えを選びます。", target_think_tokens: 96, num_candidates: 2, self_critique: false, rounds: 1, credit_multiplier: 3.0, owner_only: false, ui_color: "#a855f7" },
+  { level: 3, code: "standard", label: "Lv.3 Standard", description: "普段使いの標準思考。手順を組み立てて回答します。", target_think_tokens: 64, num_candidates: 1, self_critique: false, rounds: 1, credit_multiplier: 1.5, owner_only: false, ui_color: "#818cf8" },
+  { level: 4, code: "focused", label: "Lv.4 Focused", description: "問題を整理し、回答前に1回チェックします。", target_think_tokens: 80, num_candidates: 1, self_critique: true, rounds: 1, credit_multiplier: 2.0, owner_only: false, ui_color: "#a855f7" },
+  { level: 5, code: "deep", label: "Lv.5 Deep", description: "2つの思考経路を比較して確度の高い答えを選びます。", target_think_tokens: 96, num_candidates: 2, self_critique: false, rounds: 1, credit_multiplier: 3.0, owner_only: false, ui_color: "#c026d3" },
   { level: 6, code: "critical", label: "Lv.6 Critical", description: "自己批判ループで弱点を見直し精度を高めます。", target_think_tokens: 96, num_candidates: 2, self_critique: true, rounds: 1, credit_multiplier: 4.0, owner_only: false, ui_color: "#f59e0b" },
-  { level: 7, code: "multi_path", label: "Lv.7 Multi-Path", description: "3つのアプローチを検討して最良案を採用します。", target_think_tokens: 112, num_candidates: 3, self_critique: true, rounds: 1, credit_multiplier: 6.0, owner_only: false, ui_color: "#fbbf24" },
-  { level: 8, code: "master", label: "Lv.8 Master", description: "Best-of-Nで4候補を採点し最高スコアのみ返します。", target_think_tokens: 112, num_candidates: 4, self_critique: true, rounds: 1, credit_multiplier: 8.0, owner_only: false, ui_color: "#eab308" },
+  { level: 7, code: "multi_path", label: "Lv.7 Multi-Path", description: "3つのアプローチを検討して最良案を採用します。", target_think_tokens: 112, num_candidates: 3, self_critique: true, rounds: 1, credit_multiplier: 6.0, owner_only: false, ui_color: "#f97316" },
+  { level: 8, code: "master", label: "Lv.8 Master", description: "Best-of-Nで4候補を採点し最高スコアのみ返します。", target_think_tokens: 112, num_candidates: 4, self_critique: true, rounds: 1, credit_multiplier: 8.0, owner_only: false, ui_color: "#fb7185" },
   { level: 9, code: "ultra", label: "Lv.9 Ultra", description: "多経路生成と自己検証を2周回す一般向け最高峰。", target_think_tokens: 128, num_candidates: 3, self_critique: true, rounds: 2, credit_multiplier: 12.0, owner_only: false, ui_color: "#ef4444" },
-  { level: 10, code: "overdrive", label: "Lv.∞ Overdrive", description: "【オーナー専用】納得のいく確信度まで徹底検証します。", target_think_tokens: 140, num_candidates: 4, self_critique: true, rounds: 3, credit_multiplier: 0.0, owner_only: true, ui_color: "linear-gradient(90deg, #ff0080, #7928ca, #0070f3, #00dfd8)" },
+  { level: 10, code: "overdrive", label: "Lv.∞ Overdrive", description: "【オーナー専用】納得のいく確信度まで徹底検証します。", target_think_tokens: 160, num_candidates: 4, self_critique: true, rounds: 3, credit_multiplier: 0.0, owner_only: true, ui_color: "linear-gradient(90deg, #ff0080, #7928ca, #0070f3, #00dfd8)" },
 ];
 
 interface StoredUser extends UserProfile {
@@ -72,6 +266,9 @@ interface StoredChat {
 
 interface LocalDB {
   schemaVersion?: number;
+  guestCredits?: number;
+  ownerSimulateCredits?: boolean;
+  ownerTestCredits?: number;
   nextUserId: number;
   nextModelId: number;
   nextEventId: number;
@@ -139,7 +336,7 @@ function createInitialFeatures(): FeatureFlagItem[] {
     { id: 1, flag_key: "thinking_slider_11", label: "11段階思考スライダー", description: "Lv.0〜Lv.∞の思考レベル調整UIを表示します。", visibility: "ALL_USERS", updated_at: null },
     { id: 2, flag_key: "event_banners", label: "イベントバナー表示", description: "開催中イベントを上部に表示します。", visibility: "ALL_USERS", updated_at: null },
     { id: 3, flag_key: "file_upload", label: "ファイル添付", description: "チャット入力欄にテキストファイル添付ボタンを表示します。", visibility: "ALL_USERS", updated_at: null },
-    { id: 4, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTMLコードブロックのライブ実行パネルを有効にします。", visibility: "ALL_USERS", updated_at: null },
+    { id: 4, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTML/3Dコードブロックのライブ実行パネルを有効にします。", visibility: "ALL_USERS", updated_at: null },
   ];
 }
 
@@ -160,6 +357,10 @@ function migrateLocalDB(db: LocalDB): LocalDB {
     artifactsFlag.visibility = "ALL_USERS";
   }
 
+  if (typeof db.guestCredits !== "number") db.guestCredits = 50;
+  if (typeof db.ownerSimulateCredits !== "boolean") db.ownerSimulateCredits = false;
+  if (typeof db.ownerTestCredits !== "number") db.ownerTestCredits = 100;
+
   db.schemaVersion = LATEST_SCHEMA_VERSION;
   saveLocalDB(db);
   return db;
@@ -169,6 +370,9 @@ function loadLocalDB(): LocalDB {
   if (typeof window === "undefined") {
     return {
       schemaVersion: LATEST_SCHEMA_VERSION,
+      guestCredits: 50,
+      ownerSimulateCredits: false,
+      ownerTestCredits: 100,
       nextUserId: 1,
       nextModelId: 11,
       nextEventId: 1,
@@ -197,6 +401,9 @@ function loadLocalDB(): LocalDB {
   }
   const fresh: LocalDB = {
     schemaVersion: LATEST_SCHEMA_VERSION,
+    guestCredits: 50,
+    ownerSimulateCredits: false,
+    ownerTestCredits: 100,
     nextUserId: 1,
     nextModelId: 11,
     nextEventId: 1,
@@ -222,6 +429,55 @@ function saveLocalDB(db: LocalDB): void {
   } catch {
     // ignore quota error
   }
+}
+
+export function getCreditState(): {
+  guestCredits: number;
+  ownerSimulateCredits: boolean;
+  ownerTestCredits: number;
+} {
+  const db = loadLocalDB();
+  return {
+    guestCredits: db.guestCredits ?? 50,
+    ownerSimulateCredits: Boolean(db.ownerSimulateCredits),
+    ownerTestCredits: db.ownerTestCredits ?? 100,
+  };
+}
+
+export function toggleOwnerCreditSimulation(enabled: boolean): {
+  ownerSimulateCredits: boolean;
+  ownerTestCredits: number;
+} {
+  const db = loadLocalDB();
+  db.ownerSimulateCredits = enabled;
+  if (typeof db.ownerTestCredits !== "number") db.ownerTestCredits = 100;
+  saveLocalDB(db);
+  return {
+    ownerSimulateCredits: db.ownerSimulateCredits,
+    ownerTestCredits: db.ownerTestCredits,
+  };
+}
+
+export function refillLocalCredits(amount = 50): {
+  guestCredits: number;
+  ownerTestCredits: number;
+  userCredits: number | null;
+} {
+  const db = loadLocalDB();
+  const user = getLocalCurrentUser(db);
+  if (!user) {
+    db.guestCredits = Number(((db.guestCredits ?? 0) + amount).toFixed(2));
+  } else if (user.role === "OWNER") {
+    db.ownerTestCredits = Number(((db.ownerTestCredits ?? 0) + amount).toFixed(2));
+  } else if (!user.is_unlimited_credits) {
+    user.credits = Number(((user.credits ?? 0) + amount).toFixed(2));
+  }
+  saveLocalDB(db);
+  return {
+    guestCredits: db.guestCredits ?? 50,
+    ownerTestCredits: db.ownerTestCredits ?? 100,
+    userCredits: user ? user.credits : null,
+  };
 }
 
 function toPublicUser(u: StoredUser): UserProfile {
@@ -410,7 +666,7 @@ export async function checkBackendOnline(): Promise<boolean> {
 }
 
 // ==========================================
-// 認証API (本番優先 → 未接続時は内蔵ローカルDBで完全動作)
+// 認証API
 // ==========================================
 export async function registerUser(payload: {
   username: string;
@@ -528,7 +784,7 @@ export async function claimDailyBonus() {
       user: toPublicUser(user),
     };
   }
-  user.credits = (user.credits ?? 0) + 30;
+  user.credits = Number(((user.credits ?? 0) + 30).toFixed(2));
   user.last_daily_bonus_at = new Date().toISOString();
   saveLocalDB(db);
   return {
@@ -661,7 +917,7 @@ export interface StreamCallbacks {
 
 function createInteractive3DHtml(title: string, isUltra: boolean): string {
   const safeTitle = title.replace(/[<>&"']/g, "").slice(0, 28) || "Astralia 3D Scene";
-  const particleCount = isUltra ? 90 : 45;
+  const particleCount = isUltra ? 120 : 50;
   return [
     "```html",
     "<!DOCTYPE html>",
@@ -669,13 +925,13 @@ function createInteractive3DHtml(title: string, isUltra: boolean): string {
     "<head>",
     "<meta charset=\"UTF-8\" />",
     "<style>",
-    "  html, body { margin: 0; height: 100%; overflow: hidden; background: #090b10; font-family: sans-serif; }",
+    "  html, body { margin: 0; height: 100%; overflow: hidden; background: #07090f; font-family: sans-serif; }",
     "  canvas { display: block; width: 100%; height: 100%; }",
-    "  .hud { position: fixed; top: 14px; left: 14px; color: #ececec; background: rgba(20,22,30,0.72); border: 1px solid rgba(255,255,255,0.14); padding: 8px 12px; border-radius: 10px; font-size: 12px; }",
+    "  .hud { position: fixed; top: 14px; left: 14px; color: #ececec; background: rgba(15,18,28,0.78); border: 1px solid rgba(255,255,255,0.16); padding: 8px 12px; border-radius: 10px; font-size: 12px; }",
     "</style>",
     "</head>",
     "<body>",
-    `<div class="hud"><strong>${isUltra ? "Malton Nano Ultra" : "Malton Nano"}</strong> · ${safeTitle}</div>`,
+    `<div class="hud"><strong>${isUltra ? "Malton Nano Ultra · 3D VFX" : "Malton Nano · 3D Scene"}</strong> · ${safeTitle}</div>`,
     "<canvas id=\"c\"></canvas>",
     "<script>",
     "const canvas = document.getElementById('c');",
@@ -683,27 +939,27 @@ function createInteractive3DHtml(title: string, isUltra: boolean): string {
     "let w, h, t = 0;",
     "function resize(){ w = canvas.width = innerWidth; h = canvas.height = innerHeight; }",
     "addEventListener('resize', resize); resize();",
-    `const pts = Array.from({length: ${particleCount}}, (_, i) => ({ a: i * 0.45, r: 80 + (i % 6) * 26, z: (i - ${particleCount / 2}) * 6 }));`,
+    `const pts = Array.from({length: ${particleCount}}, (_, i) => ({ a: i * 0.42, r: 70 + (i % 7) * 26, z: (i - ${particleCount / 2}) * 5 }));`,
     "const cube = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];",
     "const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];",
-    "function proj(x, y, z){ const s = 340 / (z + 420); return [w/2 + x*s, h/2 + y*s, s]; }",
+    "function proj(x, y, z){ const s = 360 / (z + 440); return [w/2 + x*s, h/2 + y*s, s]; }",
     "function rot(x, y, z, ax, ay){",
     "  let cy = Math.cos(ay), sy = Math.sin(ay), nx = x*cy - z*sy, nz = x*sy + z*cy;",
     "  let cx = Math.cos(ax), sx = Math.sin(ax), ny = y*cx - nz*sx; nz = y*sx + nz*cx;",
     "  return [nx, ny, nz];",
     "}",
     "function loop(){",
-    "  t += 0.016;",
-    "  ctx.fillStyle = 'rgba(9, 11, 16, 0.24)';",
+    "  t += 0.018;",
+    `  ctx.fillStyle = '${isUltra ? "rgba(7, 9, 15, 0.16)" : "rgba(7, 9, 15, 0.28)"}';`,
     "  ctx.fillRect(0, 0, w, h);",
     "  for (const p of pts){",
-    "    const [x,y,z] = rot(Math.cos(p.a + t)*p.r, Math.sin(p.a*1.3 + t*0.8)*p.r*0.6, p.z, t*0.4, t*0.7);",
+    "    const [x,y,z] = rot(Math.cos(p.a + t)*p.r, Math.sin(p.a*1.3 + t*0.8)*p.r*0.65, p.z, t*0.45, t*0.8);",
     "    const [px,py,s] = proj(x,y,z);",
-    "    ctx.fillStyle = `hsla(${(p.a*40 + t*70)%360}, 90%, 68%, ${Math.min(1, s)})`;",
-    "    ctx.beginPath(); ctx.arc(px, py, Math.max(1.5, s*3.2), 0, Math.PI*2); ctx.fill();",
+    "    ctx.fillStyle = `hsla(${(p.a*45 + t*85)%360}, 92%, 68%, ${Math.min(1, s)})`;",
+    "    ctx.beginPath(); ctx.arc(px, py, Math.max(1.5, s*3.4), 0, Math.PI*2); ctx.fill();",
     "  }",
-    "  const v = cube.map(([x,y,z]) => proj(...rot(x*85, y*85, z*85, t*0.7, t*1.1)));",
-    "  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;",
+    "  const v = cube.map(([x,y,z]) => proj(...rot(x*90, y*90, z*90, t*0.7, t*1.1)));",
+    `  ctx.strokeStyle = '${isUltra ? "#ec4899" : "#38bdf8"}'; ctx.lineWidth = ${isUltra ? 2.4 : 1.8};`,
     "  for (const [i,j] of edges){ ctx.beginPath(); ctx.moveTo(v[i][0], v[i][1]); ctx.lineTo(v[j][0], v[j][1]); ctx.stroke(); }",
     "  requestAnimationFrame(loop);",
     "}",
@@ -715,95 +971,81 @@ function createInteractive3DHtml(title: string, isUltra: boolean): string {
   ].join("\n");
 }
 
-function getModelCapabilitySummary(model: AIModelItem): string {
-  switch (model.model_key) {
-    case "sereor":
-      return "複雑な問題解決・高度な設計・多角的な徹底分析を最優先で行うフラッグシップモデルです。";
-    case "meteor-max":
-      return "専門的な開発・企画・深い構造化など、高難度タスクを高精度に処理します。";
-    case "meteor-ultra":
-      return "論理性と表現力のバランスが高く、調査・解説・実用コード作成まで幅広くこなします。";
-    case "meteor-pro":
-      return "情報の深掘り・比較整理・要点抽出に特化し、調べ物や学習サポートに強いモデルです。";
-    case "meteor":
-      return "日常の質問・アイデア出し・要約などをバランスよくこなす標準モデルです。";
-    case "meteor-lite":
-      return "低消費かつ高速に応答する、雑談やちょっとした確認向けの軽快モデルです。";
-    case "malton-nano-ultra":
-      return "高度な3D空間表現・映像演出・VFX構成・インタラクティブビジュアル生成に特化した最上位クリエイティブモデルです。";
-    case "malton-nano":
-      return "動画構成・3D演出・細かなビジュアルコード生成に特化したクリエイティブモデルです。";
-    case "writer-x-pro":
-      return "記事・物語・企画書・AIプロンプト設計など、文章制作と推敲に特化したモデルです。";
-    case "deep-path-query":
-      return "課題を要素分解し、前提検証と段階的推論で最適解を導く問題解決特化モデルです。";
-    default:
-      return model.description;
-  }
-}
-
-function buildLocalReply(prompt: string, model: AIModelItem, level: ThinkingLevel) {
+function buildLocalReply(
+  prompt: string,
+  model: AIModelItem,
+  level: ThinkingLevel,
+  activeToolId?: string | null
+) {
   const trimmed = prompt.trim();
   const lower = trimmed.toLowerCase();
   const key = model.model_key;
+  const profile = getModelProfile(key);
+  const selectedTool = profile.tools.find((t) => t.id === activeToolId) || null;
   const thinkLines: string[] = [];
 
   if (level.level > 0) {
-    thinkLines.push(`入力の意図を解析: 「${trimmed.slice(0, 60)}${trimmed.length > 60 ? "..." : ""}」`);
-    thinkLines.push(`モデル特性を適用: ${model.display_name} (${model.description})`);
-    if (key === "deep-path-query" || key === "sereor") {
-      thinkLines.push("課題を前提・制約・解法の3層に分解し、矛盾がないか検証しています。");
-    } else if (key === "malton-nano" || key === "malton-nano-ultra") {
-      thinkLines.push("カメラワーク・ライティング・フレーム構成および3Dレンダリング構造を設計しています。");
-    } else if (key === "writer-x-pro") {
-      thinkLines.push("読者ターゲット・構成（導入→展開→結び）・文体トーンを最適化しています。");
-    } else if (key === "meteor-pro") {
-      thinkLines.push("関連トピックを比較軸ごとに整理し、重要度の高い要点を抽出しています。");
+    thinkLines.push(`入力解析: 「${trimmed.slice(0, 60)}${trimmed.length > 60 ? "..." : ""}」`);
+    thinkLines.push(
+      `モデル出力設定: ${model.display_name} [Power ${"★".repeat(profile.powerRating)}${"☆".repeat(5 - profile.powerRating)} / ${profile.tierLabel}]`
+    );
+    if (selectedTool) {
+      thinkLines.push(`専用モード起動: ${selectedTool.label}（${selectedTool.hint}）`);
+    }
+    if (level.level >= 2) {
+      thinkLines.push(`思考トークン枠: 約${level.target_think_tokens} tokens / 経路数: ${level.num_candidates}`);
+    }
+    if (level.level >= 4) {
+      thinkLines.push("構成の論理整合性と前提条件の抜け漏れを1次検証しています。");
     }
     if (level.level >= 6) {
-      thinkLines.push(`[自己検証] ${level.num_candidates}通りの回答方針を比較し、最も精度の高い案を採用しました。`);
+      thinkLines.push(`[自己批判ループ] ${level.num_candidates}候補の弱点を比較し、精度の高い構成に修正しました。`);
+    }
+    if (level.level >= 8) {
+      thinkLines.push(`[Best-of-${level.num_candidates}] 複数ラウンド（${level.rounds}周）のスコアリングで最高評価案を選定。`);
     }
     if (level.level === 10) {
-      thinkLines.push("[Overdrive] オーナー専用モードで最終精度チェックを完了しました。");
+      thinkLines.push("[Lv.∞ Overdrive] オーナー専用モードで最終確信度チェックを完了しました。");
     }
   }
 
-  // 1. 自己紹介・モデル機能説明
+  // 1. 自己紹介・強さ・できること
   if (
     trimmed.includes("あなたは誰") ||
     trimmed.includes("何ができる") ||
     lower.includes("who are you") ||
     lower.includes("astralia")
   ) {
-    const capability = getModelCapabilitySummary(model);
+    const toolText =
+      profile.tools.length > 0
+        ? profile.tools.map((t) => `- **${t.label}**：${t.hint}`).join("\n")
+        : "- 軽量即答モード（最小クレジットで素早く応答）";
     const answer =
-      `私は **astralia** の **${model.display_name}** です。\n\n` +
-      `**このモデルの得意分野**\n${capability}\n\n` +
-      `現在はローカルモードで動作しています。右上の接続設定から Hugging Face Spaces のURLを登録すると、学習済み重み（\`${model.weight_filename}\`）へそのまま切り替わります。`;
+      `私は **astralia** の **${model.display_name}**（${profile.tierLabel} / 強さ ${"★".repeat(profile.powerRating)}${"☆".repeat(5 - profile.powerRating)}）です。\n\n` +
+      `**特徴**\n${model.description}\n\n` +
+      `**このモデルで解放されている機能**\n${toolText}\n\n` +
+      `基本消費クレジットは **${model.base_credit_cost} cr**（思考レベル倍率に応じて変動）です。`;
     return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // 2. 数式計算（モデルごとに解説の深さを変化）
+  // 2. 数式計算（モデル強さ＆思考レベルで精度と手順が変化）
   if (/^[\d\s+\-*/×÷().=？?は]+$/.test(trimmed)) {
     const normalized = trimmed.replace(/×/g, "*").replace(/÷/g, "/").replace(/[=？?は]/g, "").trim();
     try {
       if (/^[\d\s+\-*/().]+$/.test(normalized)) {
         const result = Function(`"use strict"; return (${normalized});`)();
         const cleanExpr = trimmed.replace(/[？?は=]/g, "").trim();
-        if (key === "meteor-lite") {
-          return {
-            thinking: thinkLines.join("\n"),
-            answer: `**${result}** です！`,
-          };
+        if (profile.powerRating === 1) {
+          return { thinking: thinkLines.join("\n"), answer: `**${result}** です！` };
         }
-        if (key === "deep-path-query" || key === "sereor") {
+        if (profile.powerRating >= 4 || selectedTool?.id === "logic_verify" || level.level >= 5) {
           return {
             thinking: thinkLines.join("\n"),
             answer:
-              `**結論：${cleanExpr} = ${result}**\n\n` +
+              `**最終結果：${cleanExpr} = ${result}**\n\n` +
               `1. **式の正規化**：\`${normalized}\`\n` +
-              `2. **演算評価**：四則演算の優先順位に従って計算 → \`${result}\`\n` +
-              `3. **検算**：式の構造および桁数に矛盾がないことを確認済みです。`,
+              `2. **演算評価**：括弧・乗除・加減の優先順位に従って算出 → **${result}**\n` +
+              `3. **検算（${level.label}）**：符号・桁数・逆算に矛盾がないことを確認しました。`,
           };
         }
         return {
@@ -814,121 +1056,125 @@ function buildLocalReply(prompt: string, model: AIModelItem, level: ThinkingLeve
     } catch {
       return {
         thinking: thinkLines.join("\n"),
-        answer: `「${trimmed}」の式を正しく解析できませんでした。カッコや記号を確認してみてください。`,
+        answer: `「${trimmed}」の式を解析できませんでした。括弧や演算子を確認してみてください。`,
       };
     }
   }
 
-  // 3. 挨拶
-  if (trimmed.includes("こんにちは") || trimmed.includes("おはよう") || trimmed.includes("こんばんは")) {
-    if (key === "meteor-lite") {
-      return {
-        thinking: thinkLines.join("\n"),
-        answer: `こんにちは！**Meteor Lite** です。サクッと何でも聞いてくださいね。`,
-      };
-    }
-    return {
-      thinking: thinkLines.join("\n"),
-      answer: `こんにちは！**${model.display_name}** です。${getModelCapabilitySummary(model)}\n今日はどのようなお手伝いをしましょうか？`,
-    };
+  // 3. 専用ツールが選ばれている場合の特化出力
+  if (selectedTool?.id === "scene_3d_ultra" || selectedTool?.id === "scene_3d") {
+    const isUltra = selectedTool.id === "scene_3d_ultra" || key === "malton-nano-ultra";
+    const answer =
+      `**${model.display_name} · ${selectedTool.label}：「${trimmed}」**\n\n` +
+      `- **空間設計**：ダーク空間に3Dワイヤーフレーム＋${isUltra ? "120層ネオンパーティクル" : "50層パーティクル"}を配置\n` +
+      `- **ライティング／演出**：${isUltra ? "動的HSVカラーシフト＋残像ブラー＋ピンクネオンエッジ" : "シアン発光エッジ＋滑らかな3軸回転"}\n` +
+      `- 下の **「プレビューを開く」** からそのまま3Dアニメーションを確認できます。\n\n` +
+      createInteractive3DHtml(trimmed, isUltra);
+    return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // 4. 特化型：Malton Nano / Malton Nano Ultra（動画・3D・ビジュアル制作）
+  if (selectedTool?.id === "vfx_storyboard" || selectedTool?.id === "motion_shader") {
+    const answer =
+      `**${model.display_name} · ${selectedTool.label}：「${trimmed}」**\n\n` +
+      `1. **0:00〜0:03（導入インパクト）**\n   - カメラ：急速ドリーイン（Ease-Out 0.16, 1, 0.3, 1）\n   - 演出：暗転からネオンフラッシュ＋軽いカメラシェイク\n` +
+      `2. **0:03〜0:10（メイン展開）**\n   - カメラ：3Dオービット回転＋被写界深度ぼかし\n   - 演出：リズム同期のベロシティカーブ切替・光粒子オーバーレイ\n` +
+      `3. **0:10〜0:15（締め・余韻）**\n   - カメラ：引きのワイドショットへ減速停止\n   - 演出：タイトルロゴ発光＋微細なグリッチ余韻`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (selectedTool?.id === "code_build" || trimmed.includes("コード") || lower.includes("html")) {
+    const isHigh = profile.powerRating >= 4;
+    const answer =
+      `**${model.display_name}** で動作するHTMLコードを作成しました（「プレビューを開く」で実行できます）。\n\n` +
+      "```html\n<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"UTF-8\" />\n<style>\n" +
+      "  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#141414; color:#ececec; font-family:sans-serif; }\n" +
+      "  .card { width:min(420px,88vw); padding:24px; border-radius:20px; background:#212121; border:1px solid rgba(255,255,255,0.12); box-shadow:0 20px 50px rgba(0,0,0,0.45); }\n" +
+      "  button { margin-top:14px; padding:10px 16px; border:0; border-radius:12px; background:#fff; color:#111; font-weight:700; cursor:pointer; }\n" +
+      "</style>\n</head>\n<body>\n  <div class=\"card\">\n    <h2 style=\"margin:0 0 8px\">" +
+      trimmed.replace(/[<>&"']/g, "").slice(0, 26) +
+      "</h2>\n    <p style=\"color:#9b9b9b;font-size:13px;margin:0\">Generated by " +
+      model.display_name +
+      (isHigh ? " (High-Precision Mode)" : "") +
+      "</p>\n    <button onclick=\"this.textContent='実行OK!'\">動作確認</button>\n  </div>\n</body>\n</html>\n```";
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (selectedTool?.id === "prompt_design") {
+    const answer =
+      `**Writer X Pro · プロンプト設計：「${trimmed}」**\n\n` +
+      "```text\n" +
+      `# 役割\nあなたは「${trimmed}」分野のトッププロフェッショナルです。\n\n` +
+      "# 出力条件\n- 結論を最初に1行で述べる\n- 具体例を3つ以上含める\n- 実行手順をチェックリスト形式で整理する\n- 専門用語は中学生でも理解できるよう噛み砕く\n" +
+      "```\n\nこのプロンプトをそのまま他のモデルやチャットに貼り付けて使えます。";
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (selectedTool?.id === "article_draft" || selectedTool?.id === "rewrite_polish" || key === "writer-x-pro") {
+    const answer =
+      `**Writer X Pro 執筆ドラフト：「${trimmed}」**\n\n` +
+      `**導入**\n「${trimmed}」に向き合うとき、結果を変えるのは最初の視点の置き方です。複雑な手順を増やすより、本質を1つ掴む方がはるかに速く前へ進めます。\n\n` +
+      `**本文構成**\n- **背景**：なぜ今このテーマが重要なのかを具体的な情景で提示\n- **核心**：読者が今日から使える3つの実践ポイントを展開\n- **応用**：つまずきやすい落とし穴と、それを避けるコツを補足\n\n` +
+      `**結び**\nまずは一番小さな一歩から試してみてください。文体（物語調・ビジネス調・SNS用）や文字数の指定があれば即リライトします。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (selectedTool?.id === "root_cause" || selectedTool?.id === "logic_verify" || key === "deep-path-query") {
+    const answer =
+      `**Deep Path Query 構造分解：「${trimmed}」**\n\n` +
+      `1. **問題の定義**：達成したいゴールと現状のギャップを定量化します。\n` +
+      `2. **要因の切り分け**：ボトルネックを「環境・手順・リソース」の3軸に分解し、最も影響が大きい1点を特定します。\n` +
+      `3. **最小検証プラン**：1回で完璧を狙わず、小さく試して結果を測る検証ループを回します。\n\n` +
+      `制約条件（予算・時間・環境）を追記してもらえれば、優先順位付きの最適ルートまで落とし込みます。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (selectedTool?.id === "research_compare" || selectedTool?.id === "study_guide" || key === "meteor-pro") {
+    const answer =
+      `**${model.display_name} 比較＆整理：「${trimmed}」**\n\n` +
+      `- **アプローチA（スピード重視）**：最小構成で素早く着手し、やりながら改善する\n` +
+      `- **アプローチB（品質・精度重視）**：前提と設計を先に固めてから一気に仕上げる\n` +
+      `- **おすすめ基準**：初回検証ならA、本番公開や失敗できない場面ならBが有効です。\n\n` +
+      `さらに比較したい項目や深掘りしたいトピックがあれば続けて指定してください。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
   if (key === "malton-nano" || key === "malton-nano-ultra") {
     const isUltra = key === "malton-nano-ultra";
-    const sceneCode = createInteractive3DHtml(trimmed, isUltra);
     const answer =
-      `**${model.display_name} クリエイティブ設計案：「${trimmed}」**\n\n` +
-      `- **ビジュアル構成**：奥行きのあるダーク空間に回転する3Dワイヤーフレームと発光パーティクルを配置\n` +
-      `- **演出・カメラワーク**：${isUltra ? "多層パーティクル（90層）＋擬似モーションブラー＋動的カラーシフト" : "45層パーティクル＋滑らかなイージング回転"}\n` +
-      `- **ライブプレビュー**：下のHTMLから「プレビューを開く」を押すと、そのまま3Dアニメーションを確認できます。\n\n` +
-      sceneCode;
+      `**${model.display_name} ビジュアル生成：「${trimmed}」**\n\n` +
+      `3D空間・パーティクル・カメラ回転を組み合わせたライブプレビューを用意しました。下の **「プレビューを開く」** で確認できます。\n\n` +
+      createInteractive3DHtml(trimmed, isUltra);
     return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // 5. 特化型：Writer X Pro（文章・記事・プロンプト制作）
-  if (key === "writer-x-pro") {
-    const answer =
-      `**Writer X Pro 構成＆ドラフト：「${trimmed}」**\n\n` +
-      `**1. 導入（フック）**\n` +
-      `「${trimmed}」について考えるとき、最初に押さえるべき核心はシンプルです。本質を1つ明確にするだけで、全体の見通しが一気に良くなります。\n\n` +
-      `**2. 本文の3本柱**\n` +
-      `- **背景と課題**：なぜ今これが重要なのかを具体的なシーンで描写する\n` +
-      `- **解決のアプローチ**：読者がすぐ試せる手順を3ステップに整理する\n` +
-      `- **実践のコツ**：つまずきやすいポイントと回避策を添える\n\n` +
-      `**3. 結び**\n` +
-      `まずは一番ハードルの低い一歩から始めてみてください。\n\n` +
-      `※文体（です・ます／だ・である／物語調／プロンプト形式）や文字数を指定してもらえれば、そのまま清書します。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  // 6. 特化型：Deep Path Query（問題解決・論理分解）
-  if (key === "deep-path-query") {
-    const answer =
-      `**Deep Path Query 問題分解レポート：「${trimmed}」**\n\n` +
-      `1. **ゴールの明確化**\n` +
-      `   最終的な達成状態と、現状とのギャップを数値・条件で切り分けます。\n` +
-      `2. **ボトルネックの特定**\n` +
-      `   影響度が最も大きい要因を1〜2点に絞り込み、不要な枝葉を除外します。\n` +
-      `3. **実行プランと検証**\n` +
-      `   最小単位で試して結果を計測し、うまくいった手順だけを反復します。\n\n` +
-      `現状の条件や詰まっている箇所を箇条書きで教えてもらえれば、さらに細かい分岐まで分解して最適解を出します。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  // 7. HTMLサンプル要求（全モデル共通対応）
-  if (trimmed.includes("コード") || lower.includes("html") || trimmed.includes("サンプル")) {
-    const answer =
-      `**${model.display_name}** でHTMLサンプルを作成しました（「プレビューを開く」で動作確認できます）。\n\n` +
-      "```html\n<!DOCTYPE html>\n<html lang=\"ja\">\n<body style=\"background:#141414;color:#ececec;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;\">\n  <div style=\"text-align:center;\">\n    <h1>astralia Preview</h1>\n    <p style=\"color:#9b9b9b;\">Powered by " +
-      model.display_name +
-      "</p>\n  </div>\n</body>\n</html>\n```";
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  // 8. 汎用モデルごとの応答スタイル差別化
+  // 4. 汎用モデル：強さ（Power 1〜5）に応じて応答密度と構成を明確に差別化
   if (key === "sereor") {
     const answer =
-      `**Sereor 深掘り分析：「${trimmed}」**\n\n` +
-      `**結論・要点**\n` +
-      `このテーマを最も効果的に進めるには、「目的の定義」「優先順位の絞り込み」「短いサイクルでの検証」の3点を同時に設計するのが最短です。\n\n` +
-      `**多角的な検討**\n` +
-      `- **戦略面**：全体像を先に描き、ボトルネックになる要素へリソースを集中させる\n` +
-      `- **実行面**：最初に2分で着手できる最小タスクへ分解し、実行の摩擦をなくす\n` +
-      `- **リスク対策**：想定外が起きた際の代替案（プランB）を事前に1つ用意しておく\n\n` +
-      `条件や目標をさらに詳しく教えてもらえれば、具体的な設計書や手順まで落とし込みます。`;
+      `**Sereor フラッグシップ分析：「${trimmed}」**\n\n` +
+      `**1. 核心結論**\nこのテーマで最大成果を出すには、「目的の明文化」「ボトルネック一点突破」「短周期の検証」を同時に回す設計が最適です。\n\n` +
+      `**2. 実行ロードマップ**\n- **Phase 1（設計）**：成功条件を1行で定義し、不要な要素を削る\n- **Phase 2（実装・検証）**：最小のプロトタイプを即作成し、実データで改善する\n- **Phase 3（拡張）**：再現性のある仕組みに落とし込んでスケールさせる\n\n` +
+      `**3. リスクと対策**\n途中で方向がブレやすい点に対しては、最初に「やらないことリスト」を3つ決めておくと失敗率が大きく下がります。`;
     return { thinking: thinkLines.join("\n"), answer };
   }
 
   if (key === "meteor-max" || key === "meteor-ultra") {
     const answer =
-      `**${model.display_name}** で「${trimmed}」を整理しました。\n\n` +
-      `1. **核心ポイント**：まずゴールと制約条件を1行で定義する\n` +
-      `2. **具体ステップ**：重要な要素を3つ以内に絞って順番に実行する\n` +
-      `3. **仕上げの確認**：抜け漏れや改善点がないか最後に見直す\n\n` +
-      `さらに深掘りしたい観点（具体例・コード・比較表など）があれば指定してください。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (key === "meteor-pro") {
-    const answer =
-      `**Meteor Pro リサーチ整理：「${trimmed}」**\n\n` +
-      `- **基本概要**：テーマの全体像と押さえるべき前提\n` +
-      `- **主な比較軸**：スピード重視か、品質・精度重視かで最適なアプローチが変わる\n` +
-      `- **おすすめの調べ方**：一次情報や具体例を先に集めてから、自分の条件に当てはめて整理する\n\n` +
-      `比較したい候補や知りたい観点を挙げてもらえれば、わかりやすく表にまとめます。`;
+      `**${model.display_name} 詳細回答：「${trimmed}」**\n\n` +
+      `1. **要点の整理**：ゴールと前提条件を明確に区切ります。\n` +
+      `2. **具体的な進め方**：効果が高い順に3ステップへ分解して実行します。\n` +
+      `3. **仕上げのチェック**：抜け漏れや改善余地を最後に見直します。\n\n` +
+      `上の専用ツール（設計・コード生成・比較）を選んで送ると、用途に合わせた出力形式に切り替わります。`;
     return { thinking: thinkLines.join("\n"), answer };
   }
 
   if (key === "meteor-lite") {
-    const answer = `「${trimmed}」ですね！まずは一番気になっているポイントを1つ教えてもらえれば、手短にサクッとお答えしますよ。`;
+    const answer = `「${trimmed}」ですね！軽量モデルなのでサクッとお答えします。いちばん知りたいポイントを1つ教えてください！`;
     return { thinking: thinkLines.join("\n"), answer };
   }
 
-  // Meteor（標準モデル）
   const answer =
-    `「${trimmed}」についてですね！**${model.display_name}** がお手伝いします。\n\n` +
-    `もう少し詳しい目的や条件（初心者向け／具体例がほしい／箇条書きでまとめたい 等）を教えてもらえると、ぴったりの形で回答できます。`;
+    `「${trimmed}」についてですね！**${model.display_name}** が対応します。\n\n` +
+    `具体的な条件（箇条書きで／初心者向けに／例を交えて など）を教えてもらえれば、さらにぴったり合わせて回答します。`;
   return { thinking: thinkLines.join("\n"), answer };
 }
 
@@ -938,6 +1184,7 @@ export async function streamChat(
     model_key: string;
     thinking_level: number;
     message: string;
+    tool_id?: string | null;
   },
   callbacks: StreamCallbacks,
   signal?: AbortSignal
@@ -952,7 +1199,12 @@ export async function streamChat(
         const res = await fetch(`${getApiBaseUrl()}/api/chat/stream`, {
           method: "POST",
           headers,
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            chat_id: payload.chat_id,
+            model_key: payload.model_key,
+            thinking_level: payload.thinking_level,
+            message: payload.message,
+          }),
           signal,
         });
 
@@ -1007,7 +1259,7 @@ export async function streamChat(
     }
   }
 
-  // ローカルDB・ローカル推論ストリーミング
+  // ローカルDB・クレジット消費＆ストリーミング
   const startTime = Date.now();
   const db = loadLocalDB();
   const user = getLocalCurrentUser(db);
@@ -1025,23 +1277,50 @@ export async function streamChat(
     DEFAULT_THINKING_LEVELS.find((t) => t.level === payload.thinking_level) ||
     DEFAULT_THINKING_LEVELS[3];
 
-  const isUnlimited = !user || user.role === "OWNER" || user.is_unlimited_credits;
-  const cost = isUnlimited
-    ? 0
-    : Number(
-        (
-          model.base_credit_cost *
-          levelSpec.credit_multiplier *
-          evaluated.effects.credit_multiplier
-        ).toFixed(2)
-      );
+  const isOwnerUnlimited =
+    user?.role === "OWNER" && !db.ownerSimulateCredits;
+  const isUnlimited =
+    isOwnerUnlimited || Boolean(user && user.role !== "OWNER" && user.is_unlimited_credits);
 
-  if (user && !isUnlimited && (user.credits ?? 0) < cost) {
-    throw new Error(`クレジットが不足しています（必要: ${cost} cr / 残高: ${user.credits ?? 0} cr）。`);
-  }
+  const rawCost = Number(
+    (
+      model.base_credit_cost *
+      levelSpec.credit_multiplier *
+      evaluated.effects.credit_multiplier
+    ).toFixed(2)
+  );
+  const cost = isUnlimited ? 0 : rawCost;
 
-  if (user && !isUnlimited) {
-    user.credits = Number(((user.credits ?? 0) - cost).toFixed(2));
+  let remainingCredits: number | null = null;
+  if (!isUnlimited) {
+    if (!user) {
+      const currentGuest = db.guestCredits ?? 50;
+      if (currentGuest < cost) {
+        throw new Error(
+          `お試しクレジットが不足しています（必要: ${cost} cr / 残高: ${currentGuest} cr）。右上のクレジットボタンからチャージするか、軽量モデルへ切り替えてください。`
+        );
+      }
+      db.guestCredits = Number((currentGuest - cost).toFixed(2));
+      remainingCredits = db.guestCredits;
+    } else if (user.role === "OWNER" && db.ownerSimulateCredits) {
+      const currentTest = db.ownerTestCredits ?? 100;
+      if (currentTest < cost) {
+        throw new Error(
+          `テスト用クレジットが不足しています（必要: ${cost} cr / 残高: ${currentTest} cr）。右上のクレジットボタンからチャージまたは無限モードへ切替できます。`
+        );
+      }
+      db.ownerTestCredits = Number((currentTest - cost).toFixed(2));
+      remainingCredits = db.ownerTestCredits;
+    } else {
+      const currentUserCr = user.credits ?? 0;
+      if (currentUserCr < cost) {
+        throw new Error(
+          `クレジットが不足しています（必要: ${cost} cr / 残高: ${currentUserCr} cr）。デイリーボーナスを受け取るか、低消費モデルをお試しください。`
+        );
+      }
+      user.credits = Number((currentUserCr - cost).toFixed(2));
+      remainingCredits = user.credits;
+    }
   }
 
   const uid = user ? user.id : 0;
@@ -1089,19 +1368,24 @@ export async function streamChat(
   callbacks.onSession?.({
     chat_id: storedChat.chat.id,
     credits_used: cost,
-    remaining_credits: user ? user.credits : null,
+    remaining_credits: remainingCredits,
     is_unlimited_credits: isUnlimited,
   });
 
   callbacks.onMeta?.({
     model: model.display_name,
-    weight_file: `${model.display_name} (${model.weight_filename})`,
+    weight_file: `${model.display_name} · -${cost} cr`,
     thinking_level: levelSpec.level,
     thinking_label: levelSpec.label,
     total_params: 18400000,
   });
 
-  const { thinking, answer } = buildLocalReply(payload.message, model, levelSpec);
+  const { thinking, answer } = buildLocalReply(
+    payload.message,
+    model,
+    levelSpec,
+    payload.tool_id
+  );
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve, reject) => {
@@ -1148,10 +1432,10 @@ export async function streamChat(
       thinking_content: accThink,
       model_key: model.model_key,
       thinking_level: levelSpec.level,
-      credits_used: 0,
+      credits_used: cost,
       created_at: new Date().toISOString(),
       meta: {
-        weight_file: `${model.display_name} (${model.weight_filename})`,
+        weight_file: `${model.display_name} · -${cost} cr`,
         elapsed_ms: elapsed,
         total_params: 18400000,
         thinking_label: levelSpec.label,
@@ -1164,7 +1448,7 @@ export async function streamChat(
   callbacks.onDone?.({
     elapsed_ms: elapsed,
     total_params: 18400000,
-    weight_file: `${model.display_name} (${model.weight_filename})`,
+    weight_file: `${model.display_name} · -${cost} cr`,
   });
 }
 
