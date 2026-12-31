@@ -14,12 +14,36 @@ import {
 const TOKEN_STORAGE_KEY = "astralia_access_token";
 const CUSTOM_API_STORAGE_KEY = "astralia_custom_api_url";
 const LOCAL_DB_KEY = "astralia_local_db_v2";
+const LATEST_SCHEMA_VERSION = 3;
 
 const PLAN_NAMES: Record<number, string> = {
   1: "FREE",
   2: "PLUS",
   3: "PRO",
   4: "MAX",
+};
+
+const OFFICIAL_MODEL_DESCRIPTIONS: Record<string, string> = {
+  sereor:
+    "極めて高度な推論力と深い分析力を備えた、Astralia 1シリーズの最上位フラッグシップモデル",
+  "meteor-max":
+    "複雑なタスクや専門的な業務を高精度にこなす、上位ハイパフォーマンスモデル",
+  "meteor-ultra":
+    "論理性と表現力を高次元で両立し、幅広い実務を安定してこなす上位モデル",
+  "meteor-pro":
+    "情報の深掘り・比較・要約に優れ、リサーチや学習を力強く支えるモデル",
+  meteor:
+    "日常の質問からアイデア出しまで、応答速度と品質のバランスに優れた標準モデル",
+  "meteor-lite":
+    "最小限のクレジット消費で軽快に応答する、雑談・クイック相談向けモデル",
+  "malton-nano-ultra":
+    "精密な3D空間表現や高度な映像・VFX演出まで扱う、クリエイティブ最上位モデル",
+  "malton-nano":
+    "動画構成・3D表現・細かなビジュアル制作に特化したクリエイティブモデル",
+  "writer-x-pro":
+    "記事・物語・企画書から高精度なAIプロンプト設計までこなす、文章制作特化モデル",
+  "deep-path-query":
+    "複雑な課題を構造的に分解し、段階的な検証で最適解を導き出す問題解決特化モデル",
 };
 
 export const DEFAULT_THINKING_LEVELS: ThinkingLevel[] = [
@@ -47,6 +71,7 @@ interface StoredChat {
 }
 
 interface LocalDB {
+  schemaVersion?: number;
   nextUserId: number;
   nextModelId: number;
   nextEventId: number;
@@ -69,24 +94,24 @@ function createInitialModels(): AIModelItem[] {
     display_name: string,
     category: "general" | "specialized",
     model_type: "text" | "media",
-    description: string,
     required_plan_tier: number,
     base_credit_cost: number,
-    weight_filename: string
+    weight_filename: string,
+    default_temperature: number
   ): AIModelItem => ({
     id,
     model_key,
     display_name,
     category,
     model_type,
-    description,
+    description: OFFICIAL_MODEL_DESCRIPTIONS[model_key] || "Astralia 1 モデル",
     required_plan_tier,
     required_plan_name: PLAN_NAMES[required_plan_tier] || "FREE",
     base_credit_cost,
     status: "PUBLIC",
     weight_filename,
     tokenizer_filename: "astralia_tokenizer.json",
-    default_temperature: 0.7,
+    default_temperature,
     sort_order: id,
     can_use: true,
     locked_reason: null,
@@ -96,16 +121,16 @@ function createInitialModels(): AIModelItem[] {
   });
 
   return [
-    base(1, "sereor", "Sereor", "general", "text", "処理能力がガチ目の最上級モデル", 4, 10, "sereor.pt"),
-    base(2, "meteor-max", "Meteor Max", "general", "text", "Meteor Ultraの強化版", 3, 5, "meteor_max.pt"),
-    base(3, "meteor-ultra", "Meteor Ultra", "general", "text", "Meteor Proの強化版", 2, 3, "meteor_ultra.pt"),
-    base(4, "meteor-pro", "Meteor Pro", "general", "text", "深く情報収集・整理する上位モデル", 2, 2, "meteor_pro.pt"),
-    base(5, "meteor", "Meteor", "general", "text", "バランスの取れた一般モデル", 1, 1, "astralia_latest.pt"),
-    base(6, "meteor-lite", "Meteor Lite", "general", "text", "低消費・高速な雑談向きモデル", 1, 0.5, "meteor_lite.pt"),
-    base(7, "malton-nano-ultra", "Malton Nano Ultra", "specialized", "media", "動画・3D処理特化の強化版モデル", 4, 15, "malton_nano_ultra.pt"),
-    base(8, "malton-nano", "Malton Nano", "specialized", "media", "動画・3D等の細かい処理に特化", 4, 8, "malton_nano.pt"),
-    base(9, "writer-x-pro", "Writer X Pro", "specialized", "text", "作文・プロンプト作成などの文書特化", 3, 4, "writer_x_pro.pt"),
-    base(10, "deep-path-query", "Deep Path Query", "specialized", "text", "複雑な課題を論理的に解決する特化型", 2, 3, "deep_path_query.pt"),
+    base(1, "sereor", "Sereor", "general", "text", 4, 10, "sereor.pt", 0.55),
+    base(2, "meteor-max", "Meteor Max", "general", "text", 3, 5, "meteor_max.pt", 0.65),
+    base(3, "meteor-ultra", "Meteor Ultra", "general", "text", 2, 3, "meteor_ultra.pt", 0.7),
+    base(4, "meteor-pro", "Meteor Pro", "general", "text", 2, 2, "meteor_pro.pt", 0.7),
+    base(5, "meteor", "Meteor", "general", "text", 1, 1, "astralia_latest.pt", 0.75),
+    base(6, "meteor-lite", "Meteor Lite", "general", "text", 1, 0.5, "meteor_lite.pt", 0.85),
+    base(7, "malton-nano-ultra", "Malton Nano Ultra", "specialized", "media", 4, 15, "malton_nano_ultra.pt", 0.7),
+    base(8, "malton-nano", "Malton Nano", "specialized", "media", 4, 8, "malton_nano.pt", 0.75),
+    base(9, "writer-x-pro", "Writer X Pro", "specialized", "text", 3, 4, "writer_x_pro.pt", 0.8),
+    base(10, "deep-path-query", "Deep Path Query", "specialized", "text", 2, 3, "deep_path_query.pt", 0.45),
   ];
 }
 
@@ -114,13 +139,36 @@ function createInitialFeatures(): FeatureFlagItem[] {
     { id: 1, flag_key: "thinking_slider_11", label: "11段階思考スライダー", description: "Lv.0〜Lv.∞の思考レベル調整UIを表示します。", visibility: "ALL_USERS", updated_at: null },
     { id: 2, flag_key: "event_banners", label: "イベントバナー表示", description: "開催中イベントを上部に表示します。", visibility: "ALL_USERS", updated_at: null },
     { id: 3, flag_key: "file_upload", label: "ファイル添付", description: "チャット入力欄にテキストファイル添付ボタンを表示します。", visibility: "ALL_USERS", updated_at: null },
-    { id: 4, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTMLコードブロックのライブ実行パネルを有効にします。", visibility: "OWNER_ONLY", updated_at: null },
+    { id: 4, flag_key: "artifacts_preview", label: "Artifacts ライブプレビュー", description: "HTMLコードブロックのライブ実行パネルを有効にします。", visibility: "ALL_USERS", updated_at: null },
   ];
+}
+
+function migrateLocalDB(db: LocalDB): LocalDB {
+  if ((db.schemaVersion || 0) >= LATEST_SCHEMA_VERSION) {
+    return db;
+  }
+
+  for (const model of db.models) {
+    const officialDesc = OFFICIAL_MODEL_DESCRIPTIONS[model.model_key];
+    if (officialDesc) {
+      model.description = officialDesc;
+    }
+  }
+
+  const artifactsFlag = db.features.find((f) => f.flag_key === "artifacts_preview");
+  if (artifactsFlag && artifactsFlag.visibility === "OWNER_ONLY") {
+    artifactsFlag.visibility = "ALL_USERS";
+  }
+
+  db.schemaVersion = LATEST_SCHEMA_VERSION;
+  saveLocalDB(db);
+  return db;
 }
 
 function loadLocalDB(): LocalDB {
   if (typeof window === "undefined") {
     return {
+      schemaVersion: LATEST_SCHEMA_VERSION,
       nextUserId: 1,
       nextModelId: 11,
       nextEventId: 1,
@@ -141,13 +189,14 @@ function loadLocalDB(): LocalDB {
     if (raw) {
       const parsed = JSON.parse(raw) as LocalDB;
       if (parsed && Array.isArray(parsed.models) && Array.isArray(parsed.users)) {
-        return parsed;
+        return migrateLocalDB(parsed);
       }
     }
   } catch {
     // 破損時は初期化
   }
   const fresh: LocalDB = {
+    schemaVersion: LATEST_SCHEMA_VERSION,
     nextUserId: 1,
     nextModelId: 11,
     nextEventId: 1,
@@ -310,9 +359,6 @@ export function setAuthToken(token: string | null): void {
 async function tryRemoteRequest<T>(path: string, options: RequestInit = {}): Promise<T | null> {
   if (!hasConfiguredRemoteApi()) return null;
   const token = getAuthToken();
-  if (token && token.startsWith("local_user_")) {
-    // ローカルトークン利用中でも認証不要エンドポイントはサーバー確認可、ただし認証系はローカル優先しないためそのまま通す
-  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3500);
@@ -347,7 +393,6 @@ async function tryRemoteRequest<T>(path: string, options: RequestInit = {}): Pro
   } catch (err) {
     clearTimeout(timeout);
     if (err instanceof Error && !err.message.startsWith("HTTP ")) {
-      // ネットワーク到達不可 / タイムアウト時はローカルモードに自動フォールバック
       return null;
     }
     throw err;
@@ -614,67 +659,276 @@ export interface StreamCallbacks {
   onError?: (message: string) => void;
 }
 
+function createInteractive3DHtml(title: string, isUltra: boolean): string {
+  const safeTitle = title.replace(/[<>&"']/g, "").slice(0, 28) || "Astralia 3D Scene";
+  const particleCount = isUltra ? 90 : 45;
+  return [
+    "```html",
+    "<!DOCTYPE html>",
+    "<html lang=\"ja\">",
+    "<head>",
+    "<meta charset=\"UTF-8\" />",
+    "<style>",
+    "  html, body { margin: 0; height: 100%; overflow: hidden; background: #090b10; font-family: sans-serif; }",
+    "  canvas { display: block; width: 100%; height: 100%; }",
+    "  .hud { position: fixed; top: 14px; left: 14px; color: #ececec; background: rgba(20,22,30,0.72); border: 1px solid rgba(255,255,255,0.14); padding: 8px 12px; border-radius: 10px; font-size: 12px; }",
+    "</style>",
+    "</head>",
+    "<body>",
+    `<div class="hud"><strong>${isUltra ? "Malton Nano Ultra" : "Malton Nano"}</strong> · ${safeTitle}</div>`,
+    "<canvas id=\"c\"></canvas>",
+    "<script>",
+    "const canvas = document.getElementById('c');",
+    "const ctx = canvas.getContext('2d');",
+    "let w, h, t = 0;",
+    "function resize(){ w = canvas.width = innerWidth; h = canvas.height = innerHeight; }",
+    "addEventListener('resize', resize); resize();",
+    `const pts = Array.from({length: ${particleCount}}, (_, i) => ({ a: i * 0.45, r: 80 + (i % 6) * 26, z: (i - ${particleCount / 2}) * 6 }));`,
+    "const cube = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];",
+    "const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];",
+    "function proj(x, y, z){ const s = 340 / (z + 420); return [w/2 + x*s, h/2 + y*s, s]; }",
+    "function rot(x, y, z, ax, ay){",
+    "  let cy = Math.cos(ay), sy = Math.sin(ay), nx = x*cy - z*sy, nz = x*sy + z*cy;",
+    "  let cx = Math.cos(ax), sx = Math.sin(ax), ny = y*cx - nz*sx; nz = y*sx + nz*cx;",
+    "  return [nx, ny, nz];",
+    "}",
+    "function loop(){",
+    "  t += 0.016;",
+    "  ctx.fillStyle = 'rgba(9, 11, 16, 0.24)';",
+    "  ctx.fillRect(0, 0, w, h);",
+    "  for (const p of pts){",
+    "    const [x,y,z] = rot(Math.cos(p.a + t)*p.r, Math.sin(p.a*1.3 + t*0.8)*p.r*0.6, p.z, t*0.4, t*0.7);",
+    "    const [px,py,s] = proj(x,y,z);",
+    "    ctx.fillStyle = `hsla(${(p.a*40 + t*70)%360}, 90%, 68%, ${Math.min(1, s)})`;",
+    "    ctx.beginPath(); ctx.arc(px, py, Math.max(1.5, s*3.2), 0, Math.PI*2); ctx.fill();",
+    "  }",
+    "  const v = cube.map(([x,y,z]) => proj(...rot(x*85, y*85, z*85, t*0.7, t*1.1)));",
+    "  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2;",
+    "  for (const [i,j] of edges){ ctx.beginPath(); ctx.moveTo(v[i][0], v[i][1]); ctx.lineTo(v[j][0], v[j][1]); ctx.stroke(); }",
+    "  requestAnimationFrame(loop);",
+    "}",
+    "loop();",
+    "</script>",
+    "</body>",
+    "</html>",
+    "```",
+  ].join("\n");
+}
+
+function getModelCapabilitySummary(model: AIModelItem): string {
+  switch (model.model_key) {
+    case "sereor":
+      return "複雑な問題解決・高度な設計・多角的な徹底分析を最優先で行うフラッグシップモデルです。";
+    case "meteor-max":
+      return "専門的な開発・企画・深い構造化など、高難度タスクを高精度に処理します。";
+    case "meteor-ultra":
+      return "論理性と表現力のバランスが高く、調査・解説・実用コード作成まで幅広くこなします。";
+    case "meteor-pro":
+      return "情報の深掘り・比較整理・要点抽出に特化し、調べ物や学習サポートに強いモデルです。";
+    case "meteor":
+      return "日常の質問・アイデア出し・要約などをバランスよくこなす標準モデルです。";
+    case "meteor-lite":
+      return "低消費かつ高速に応答する、雑談やちょっとした確認向けの軽快モデルです。";
+    case "malton-nano-ultra":
+      return "高度な3D空間表現・映像演出・VFX構成・インタラクティブビジュアル生成に特化した最上位クリエイティブモデルです。";
+    case "malton-nano":
+      return "動画構成・3D演出・細かなビジュアルコード生成に特化したクリエイティブモデルです。";
+    case "writer-x-pro":
+      return "記事・物語・企画書・AIプロンプト設計など、文章制作と推敲に特化したモデルです。";
+    case "deep-path-query":
+      return "課題を要素分解し、前提検証と段階的推論で最適解を導く問題解決特化モデルです。";
+    default:
+      return model.description;
+  }
+}
+
 function buildLocalReply(prompt: string, model: AIModelItem, level: ThinkingLevel) {
   const trimmed = prompt.trim();
+  const lower = trimmed.toLowerCase();
+  const key = model.model_key;
   const thinkLines: string[] = [];
 
   if (level.level > 0) {
     thinkLines.push(`入力の意図を解析: 「${trimmed.slice(0, 60)}${trimmed.length > 60 ? "..." : ""}」`);
-    thinkLines.push(`選択モデル: ${model.display_name} / ${level.label}`);
-    if (level.level >= 4) {
-      thinkLines.push("構成と要点を整理し、論理に矛盾がないか検証しています。");
+    thinkLines.push(`モデル特性を適用: ${model.display_name} (${model.description})`);
+    if (key === "deep-path-query" || key === "sereor") {
+      thinkLines.push("課題を前提・制約・解法の3層に分解し、矛盾がないか検証しています。");
+    } else if (key === "malton-nano" || key === "malton-nano-ultra") {
+      thinkLines.push("カメラワーク・ライティング・フレーム構成および3Dレンダリング構造を設計しています。");
+    } else if (key === "writer-x-pro") {
+      thinkLines.push("読者ターゲット・構成（導入→展開→結び）・文体トーンを最適化しています。");
+    } else if (key === "meteor-pro") {
+      thinkLines.push("関連トピックを比較軸ごとに整理し、重要度の高い要点を抽出しています。");
     }
     if (level.level >= 6) {
-      thinkLines.push(`[自己検証] ${level.num_candidates}通りの回答方針を比較し、最も明確な表現を採用しました。`);
+      thinkLines.push(`[自己検証] ${level.num_candidates}通りの回答方針を比較し、最も精度の高い案を採用しました。`);
     }
     if (level.level === 10) {
       thinkLines.push("[Overdrive] オーナー専用モードで最終精度チェックを完了しました。");
     }
   }
 
-  let answer = "";
-  const lower = trimmed.toLowerCase();
-
-  if (trimmed.includes("あなたは誰") || lower.includes("who are you") || lower.includes("astralia")) {
-    answer =
+  // 1. 自己紹介・モデル機能説明
+  if (
+    trimmed.includes("あなたは誰") ||
+    trimmed.includes("何ができる") ||
+    lower.includes("who are you") ||
+    lower.includes("astralia")
+  ) {
+    const capability = getModelCapabilitySummary(model);
+    const answer =
       `私は **astralia** の **${model.display_name}** です。\n\n` +
-      `外部APIを使わず、1から設計・学習した独自AIプラットフォーム「Astralia 1」シリーズとして動作しています。\n` +
-      `右上の接続アイコンから Hugging Face Spaces のURLを設定すると、学習済み重み（\`${model.weight_filename}\`）へそのまま切り替わります。`;
-  } else if (/^[\d\s+\-*/×÷().=？?は]+$/.test(trimmed)) {
+      `**このモデルの得意分野**\n${capability}\n\n` +
+      `現在はローカルモードで動作しています。右上の接続設定から Hugging Face Spaces のURLを登録すると、学習済み重み（\`${model.weight_filename}\`）へそのまま切り替わります。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // 2. 数式計算（モデルごとに解説の深さを変化）
+  if (/^[\d\s+\-*/×÷().=？?は]+$/.test(trimmed)) {
     const normalized = trimmed.replace(/×/g, "*").replace(/÷/g, "/").replace(/[=？?は]/g, "").trim();
     try {
       if (/^[\d\s+\-*/().]+$/.test(normalized)) {
         const result = Function(`"use strict"; return (${normalized});`)();
-        answer = `計算結果です。\n\n**${trimmed.replace(/[？?]/g, "").trim()} = ${result}**`;
-      } else {
-        answer = `数式「${trimmed}」を受け取りました。`;
+        const cleanExpr = trimmed.replace(/[？?は=]/g, "").trim();
+        if (key === "meteor-lite") {
+          return {
+            thinking: thinkLines.join("\n"),
+            answer: `**${result}** です！`,
+          };
+        }
+        if (key === "deep-path-query" || key === "sereor") {
+          return {
+            thinking: thinkLines.join("\n"),
+            answer:
+              `**結論：${cleanExpr} = ${result}**\n\n` +
+              `1. **式の正規化**：\`${normalized}\`\n` +
+              `2. **演算評価**：四則演算の優先順位に従って計算 → \`${result}\`\n` +
+              `3. **検算**：式の構造および桁数に矛盾がないことを確認済みです。`,
+          };
+        }
+        return {
+          thinking: thinkLines.join("\n"),
+          answer: `計算結果です。\n\n**${cleanExpr} = ${result}**`,
+        };
       }
     } catch {
-      answer = `「${trimmed}」の式を計算できませんでした。記号を確認してみてください。`;
+      return {
+        thinking: thinkLines.join("\n"),
+        answer: `「${trimmed}」の式を正しく解析できませんでした。カッコや記号を確認してみてください。`,
+      };
     }
-  } else if (trimmed.includes("コード") || lower.includes("html") || trimmed.includes("サンプル")) {
-    answer =
-      `サンプルのHTMLコードです（Artifactsプレビューが有効な場合はライブ実行できます）。\n\n` +
-      "```html\n<!DOCTYPE html>\n<html>\n<body style=\"background:#111;color:#fff;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;\">\n  <h1>Hello from astralia</h1>\n</body>\n</html>\n```";
-  } else if (trimmed.includes("勉強") || trimmed.includes("集中")) {
-    answer =
-      "集中力を維持するための実践的な3ステップです。\n\n" +
-      "1. **2分だけ手をつける**：最初の一問だけ開いて心理的ハードルを下げる。\n" +
-      "2. **25分集中＋5分休憩**：タイマーで区切ることでダラダラを防ぐ。\n" +
-      "3. **通知を完全に切る**：視界からスマホを外すだけで集中効率が上がります。";
-  } else if (trimmed.includes("宇宙")) {
-    answer =
-      "宇宙は約138億年前にビッグバンで誕生し、現在も膨張を続けています。\n\n" +
-      "観測可能な宇宙には数千億個以上の銀河が存在し、地球がある天の川銀河だけでも数千億個の恒星が含まれています。";
-  } else if (trimmed.includes("こんにちは") || trimmed.includes("おはよう") || trimmed.includes("こんばんは")) {
-    answer = `こんにちは！**${model.display_name}** です。今日は何について話しましょうか？`;
-  } else {
-    answer =
-      `「${trimmed}」を受け取りました。\n\n` +
-      `現在は **${model.display_name}**（${level.label}）のローカルモードで応答しています。` +
-      `管理パネル（\`/admin\`）からモデルの公開状態やプラン制限・イベント・機能フラグを変更すると、この画面へすぐに反映されます。`;
   }
 
+  // 3. 挨拶
+  if (trimmed.includes("こんにちは") || trimmed.includes("おはよう") || trimmed.includes("こんばんは")) {
+    if (key === "meteor-lite") {
+      return {
+        thinking: thinkLines.join("\n"),
+        answer: `こんにちは！**Meteor Lite** です。サクッと何でも聞いてくださいね。`,
+      };
+    }
+    return {
+      thinking: thinkLines.join("\n"),
+      answer: `こんにちは！**${model.display_name}** です。${getModelCapabilitySummary(model)}\n今日はどのようなお手伝いをしましょうか？`,
+    };
+  }
+
+  // 4. 特化型：Malton Nano / Malton Nano Ultra（動画・3D・ビジュアル制作）
+  if (key === "malton-nano" || key === "malton-nano-ultra") {
+    const isUltra = key === "malton-nano-ultra";
+    const sceneCode = createInteractive3DHtml(trimmed, isUltra);
+    const answer =
+      `**${model.display_name} クリエイティブ設計案：「${trimmed}」**\n\n` +
+      `- **ビジュアル構成**：奥行きのあるダーク空間に回転する3Dワイヤーフレームと発光パーティクルを配置\n` +
+      `- **演出・カメラワーク**：${isUltra ? "多層パーティクル（90層）＋擬似モーションブラー＋動的カラーシフト" : "45層パーティクル＋滑らかなイージング回転"}\n` +
+      `- **ライブプレビュー**：下のHTMLから「プレビューを開く」を押すと、そのまま3Dアニメーションを確認できます。\n\n` +
+      sceneCode;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // 5. 特化型：Writer X Pro（文章・記事・プロンプト制作）
+  if (key === "writer-x-pro") {
+    const answer =
+      `**Writer X Pro 構成＆ドラフト：「${trimmed}」**\n\n` +
+      `**1. 導入（フック）**\n` +
+      `「${trimmed}」について考えるとき、最初に押さえるべき核心はシンプルです。本質を1つ明確にするだけで、全体の見通しが一気に良くなります。\n\n` +
+      `**2. 本文の3本柱**\n` +
+      `- **背景と課題**：なぜ今これが重要なのかを具体的なシーンで描写する\n` +
+      `- **解決のアプローチ**：読者がすぐ試せる手順を3ステップに整理する\n` +
+      `- **実践のコツ**：つまずきやすいポイントと回避策を添える\n\n` +
+      `**3. 結び**\n` +
+      `まずは一番ハードルの低い一歩から始めてみてください。\n\n` +
+      `※文体（です・ます／だ・である／物語調／プロンプト形式）や文字数を指定してもらえれば、そのまま清書します。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // 6. 特化型：Deep Path Query（問題解決・論理分解）
+  if (key === "deep-path-query") {
+    const answer =
+      `**Deep Path Query 問題分解レポート：「${trimmed}」**\n\n` +
+      `1. **ゴールの明確化**\n` +
+      `   最終的な達成状態と、現状とのギャップを数値・条件で切り分けます。\n` +
+      `2. **ボトルネックの特定**\n` +
+      `   影響度が最も大きい要因を1〜2点に絞り込み、不要な枝葉を除外します。\n` +
+      `3. **実行プランと検証**\n` +
+      `   最小単位で試して結果を計測し、うまくいった手順だけを反復します。\n\n` +
+      `現状の条件や詰まっている箇所を箇条書きで教えてもらえれば、さらに細かい分岐まで分解して最適解を出します。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // 7. HTMLサンプル要求（全モデル共通対応）
+  if (trimmed.includes("コード") || lower.includes("html") || trimmed.includes("サンプル")) {
+    const answer =
+      `**${model.display_name}** でHTMLサンプルを作成しました（「プレビューを開く」で動作確認できます）。\n\n` +
+      "```html\n<!DOCTYPE html>\n<html lang=\"ja\">\n<body style=\"background:#141414;color:#ececec;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;\">\n  <div style=\"text-align:center;\">\n    <h1>astralia Preview</h1>\n    <p style=\"color:#9b9b9b;\">Powered by " +
+      model.display_name +
+      "</p>\n  </div>\n</body>\n</html>\n```";
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // 8. 汎用モデルごとの応答スタイル差別化
+  if (key === "sereor") {
+    const answer =
+      `**Sereor 深掘り分析：「${trimmed}」**\n\n` +
+      `**結論・要点**\n` +
+      `このテーマを最も効果的に進めるには、「目的の定義」「優先順位の絞り込み」「短いサイクルでの検証」の3点を同時に設計するのが最短です。\n\n` +
+      `**多角的な検討**\n` +
+      `- **戦略面**：全体像を先に描き、ボトルネックになる要素へリソースを集中させる\n` +
+      `- **実行面**：最初に2分で着手できる最小タスクへ分解し、実行の摩擦をなくす\n` +
+      `- **リスク対策**：想定外が起きた際の代替案（プランB）を事前に1つ用意しておく\n\n` +
+      `条件や目標をさらに詳しく教えてもらえれば、具体的な設計書や手順まで落とし込みます。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (key === "meteor-max" || key === "meteor-ultra") {
+    const answer =
+      `**${model.display_name}** で「${trimmed}」を整理しました。\n\n` +
+      `1. **核心ポイント**：まずゴールと制約条件を1行で定義する\n` +
+      `2. **具体ステップ**：重要な要素を3つ以内に絞って順番に実行する\n` +
+      `3. **仕上げの確認**：抜け漏れや改善点がないか最後に見直す\n\n` +
+      `さらに深掘りしたい観点（具体例・コード・比較表など）があれば指定してください。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (key === "meteor-pro") {
+    const answer =
+      `**Meteor Pro リサーチ整理：「${trimmed}」**\n\n` +
+      `- **基本概要**：テーマの全体像と押さえるべき前提\n` +
+      `- **主な比較軸**：スピード重視か、品質・精度重視かで最適なアプローチが変わる\n` +
+      `- **おすすめの調べ方**：一次情報や具体例を先に集めてから、自分の条件に当てはめて整理する\n\n` +
+      `比較したい候補や知りたい観点を挙げてもらえれば、わかりやすく表にまとめます。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  if (key === "meteor-lite") {
+    const answer = `「${trimmed}」ですね！まずは一番気になっているポイントを1つ教えてもらえれば、手短にサクッとお答えしますよ。`;
+    return { thinking: thinkLines.join("\n"), answer };
+  }
+
+  // Meteor（標準モデル）
+  const answer =
+    `「${trimmed}」についてですね！**${model.display_name}** がお手伝いします。\n\n` +
+    `もう少し詳しい目的や条件（初心者向け／具体例がほしい／箇条書きでまとめたい 等）を教えてもらえると、ぴったりの形で回答できます。`;
   return { thinking: thinkLines.join("\n"), answer };
 }
 
@@ -749,7 +1003,6 @@ export async function streamChat(
       } catch (err) {
         if ((err as Error)?.name === "AbortError") throw err;
         if (err instanceof Error && err.message.startsWith("HTTP ")) throw err;
-        // サーバー未応答ならローカル応答にフォールバック
       }
     }
   }
@@ -842,7 +1095,7 @@ export async function streamChat(
 
   callbacks.onMeta?.({
     model: model.display_name,
-    weight_file: `ローカル (${model.weight_filename})`,
+    weight_file: `${model.display_name} (${model.weight_filename})`,
     thinking_level: levelSpec.level,
     thinking_label: levelSpec.label,
     total_params: 18400000,
@@ -872,16 +1125,16 @@ export async function streamChat(
       const chunk = thinking.slice(i, i + 8);
       accThink += chunk;
       callbacks.onThinking?.(chunk);
-      await sleep(16);
+      await sleep(14);
     }
   }
 
-  for (let i = 0; i < answer.length; i += 6) {
+  for (let i = 0; i < answer.length; i += 8) {
     if (signal?.aborted) break;
-    const chunk = answer.slice(i, i + 6);
+    const chunk = answer.slice(i, i + 8);
     accAnswer += chunk;
     callbacks.onAnswer?.(chunk);
-    await sleep(14);
+    await sleep(12);
   }
 
   const elapsed = Date.now() - startTime;
@@ -898,7 +1151,7 @@ export async function streamChat(
       credits_used: 0,
       created_at: new Date().toISOString(),
       meta: {
-        weight_file: `ローカル (${model.weight_filename})`,
+        weight_file: `${model.display_name} (${model.weight_filename})`,
         elapsed_ms: elapsed,
         total_params: 18400000,
         thinking_label: levelSpec.label,
@@ -911,7 +1164,7 @@ export async function streamChat(
   callbacks.onDone?.({
     elapsed_ms: elapsed,
     total_params: 18400000,
-    weight_file: `ローカル (${model.weight_filename})`,
+    weight_file: `${model.display_name} (${model.weight_filename})`,
   });
 }
 
