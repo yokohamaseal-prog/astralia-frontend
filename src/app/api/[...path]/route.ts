@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const PLAN_NAMES: Record<number, string> = {
   1: "FREE",
@@ -120,6 +121,11 @@ interface CheckpointRow {
   file_kind: "weight" | "tokenizer";
   size_mb: number;
   modified_at: number;
+}
+
+interface HistoryTurn {
+  role: "user" | "assistant";
+  content: string;
 }
 
 class ApiError extends Error {
@@ -274,10 +280,29 @@ function verifyJwt(token: string): number | null {
   }
 }
 
-async function getOptionalUser(req: Request): Promise<UserRow | null> {
+function extractToken(req: Request): string | null {
   const auth = req.headers.get("authorization") || "";
-  if (!auth.toLowerCase().startsWith("bearer ")) return null;
-  const token = auth.slice(7).trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  const url = new URL(req.url);
+  const queryToken = url.searchParams.get("token");
+  if (queryToken && queryToken.trim()) {
+    return queryToken.trim();
+  }
+  const cookieHeader = req.headers.get("cookie") || "";
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith("astralia_access_token=")) {
+      return decodeURIComponent(trimmed.slice("astralia_access_token=".length));
+    }
+  }
+  return null;
+}
+
+async function getOptionalUser(req: Request): Promise<UserRow | null> {
+  const token = extractToken(req);
+  if (!token) return null;
   const uid = verifyJwt(token);
   if (!uid) return null;
   const rows = await sbRequest<UserRow[]>(
@@ -395,303 +420,481 @@ function serializeModel(
 }
 
 // ==========================================
-// 安全な四則演算パーサー（eval不使用）
+// 本物AI推論エンジン（Gemini API / Groq API 両対応）
+// + <think> リアルタイム分離パーサー
 // ==========================================
-function evaluateMathExpression(raw: string): number | null {
-  const cleaned = raw
-    .replace(/×/g, "*")
-    .replace(/÷/g, "/")
-    .replace(/[=？?は\s]/g, "");
-  if (!cleaned || !/^[\d+\-*/().]+$/.test(cleaned) || cleaned.length > 64) {
-    return null;
+class ThinkStreamParser {
+  private mode: "detect" | "thinking" | "answer";
+  private buf = "";
+  private onThinking: (t: string) => void;
+  private onAnswer: (t: string) => void;
+
+  constructor(
+    expectThinking: boolean,
+    onThinking: (t: string) => void,
+    onAnswer: (t: string) => void
+  ) {
+    this.mode = expectThinking ? "detect" : "answer";
+    this.onThinking = onThinking;
+    this.onAnswer = onAnswer;
   }
 
-  let pos = 0;
-
-  function parseExpression(): number {
-    let val = parseTerm();
-    while (pos < cleaned.length && (cleaned[pos] === "+" || cleaned[pos] === "-")) {
-      const op = cleaned[pos++];
-      const rhs = parseTerm();
-      val = op === "+" ? val + rhs : val - rhs;
+  push(chunk: string): void {
+    if (!chunk) return;
+    if (this.mode === "answer") {
+      this.onAnswer(chunk);
+      return;
     }
-    return val;
-  }
 
-  function parseTerm(): number {
-    let val = parseFactor();
-    while (pos < cleaned.length && (cleaned[pos] === "*" || cleaned[pos] === "/")) {
-      const op = cleaned[pos++];
-      const rhs = parseFactor();
-      if (op === "/") {
-        if (rhs === 0) throw new Error("zero");
-        val /= rhs;
-      } else {
-        val *= rhs;
+    this.buf += chunk;
+
+    if (this.mode === "detect") {
+      const trimmed = this.buf.trimStart();
+      if (!trimmed) return;
+
+      if (trimmed.startsWith("<think>")) {
+        const idx = this.buf.indexOf("<think>");
+        this.buf = this.buf.slice(idx + 7).replace(/^\r?\n/, "");
+        this.mode = "thinking";
+        this.drainThinking();
+        return;
       }
+
+      if ("<think>".startsWith(trimmed) && trimmed.length < 7) {
+        return;
+      }
+
+      this.mode = "answer";
+      const out = this.buf;
+      this.buf = "";
+      if (out) this.onAnswer(out);
+      return;
     }
-    return val;
+
+    if (this.mode === "thinking") {
+      this.drainThinking();
+    }
   }
 
-  function parseFactor(): number {
-    if (cleaned[pos] === "-") {
-      pos++;
-      return -parseFactor();
+  private drainThinking(): void {
+    const closeIdx = this.buf.indexOf("</think>");
+    if (closeIdx !== -1) {
+      const before = this.buf.slice(0, closeIdx);
+      const after = this.buf.slice(closeIdx + 8).replace(/^\r?\n+/, "");
+      this.buf = "";
+      this.mode = "answer";
+      if (before) this.onThinking(before);
+      if (after) this.onAnswer(after);
+      return;
     }
-    if (cleaned[pos] === "+") {
-      pos++;
-      return parseFactor();
+
+    if (this.buf.length > 10) {
+      const safeEmit = this.buf.slice(0, this.buf.length - 10);
+      this.buf = this.buf.slice(this.buf.length - 10);
+      if (safeEmit) this.onThinking(safeEmit);
     }
-    if (cleaned[pos] === "(") {
-      pos++;
-      const val = parseExpression();
-      if (cleaned[pos] !== ")") throw new Error("paren");
-      pos++;
-      return val;
-    }
-    const start = pos;
-    while (pos < cleaned.length && /[\d.]/.test(cleaned[pos])) {
-      pos++;
-    }
-    if (start === pos) throw new Error("num");
-    const num = Number(cleaned.slice(start, pos));
-    if (!Number.isFinite(num)) throw new Error("nan");
-    return num;
   }
 
-  try {
-    const result = parseExpression();
-    if (pos !== cleaned.length || !Number.isFinite(result)) return null;
-    return result;
-  } catch {
-    return null;
+  flush(): void {
+    if (!this.buf) return;
+    if (this.mode === "thinking") {
+      this.onThinking(this.buf);
+    } else {
+      this.onAnswer(this.buf);
+    }
+    this.buf = "";
   }
 }
 
-function createInteractive3DHtml(title: string, isUltra: boolean): string {
-  const safeTitle = title.replace(/[<>&"']/g, "").slice(0, 28) || "Astralia 3D Scene";
-  const particleCount = isUltra ? 120 : 50;
-  return [
-    "```html",
-    "<!DOCTYPE html>",
-    "<html lang=\"ja\">",
-    "<head>",
-    "<meta charset=\"UTF-8\" />",
-    "<style>",
-    "  html, body { margin: 0; height: 100%; overflow: hidden; background: #07090f; font-family: sans-serif; }",
-    "  canvas { display: block; width: 100%; height: 100%; }",
-    "  .hud { position: fixed; top: 14px; left: 14px; color: #ececec; background: rgba(15,18,28,0.78); border: 1px solid rgba(255,255,255,0.16); padding: 8px 12px; border-radius: 10px; font-size: 12px; }",
-    "</style>",
-    "</head>",
-    "<body>",
-    `<div class="hud"><strong>${isUltra ? "Malton Nano Ultra · 3D VFX" : "Malton Nano · 3D Scene"}</strong> · ${safeTitle}</div>`,
-    "<canvas id=\"c\"></canvas>",
-    "<script>",
-    "const canvas = document.getElementById('c');",
-    "const ctx = canvas.getContext('2d');",
-    "let w, h, t = 0;",
-    "function resize(){ w = canvas.width = innerWidth; h = canvas.height = innerHeight; }",
-    "addEventListener('resize', resize); resize();",
-    `const pts = Array.from({length: ${particleCount}}, (_, i) => ({ a: i * 0.42, r: 70 + (i % 7) * 26, z: (i - ${particleCount / 2}) * 5 }));`,
-    "const cube = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];",
-    "const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];",
-    "function proj(x, y, z){ const s = 360 / (z + 440); return [w/2 + x*s, h/2 + y*s, s]; }",
-    "function rot(x, y, z, ax, ay){",
-    "  let cy = Math.cos(ay), sy = Math.sin(ay), nx = x*cy - z*sy, nz = x*sy + z*cy;",
-    "  let cx = Math.cos(ax), sx = Math.sin(ax), ny = y*cx - nz*sx; nz = y*sx + nz*cx;",
-    "  return [nx, ny, nz];",
-    "}",
-    "function loop(){",
-    "  t += 0.018;",
-    `  ctx.fillStyle = '${isUltra ? "rgba(7, 9, 15, 0.16)" : "rgba(7, 9, 15, 0.28)"}';`,
-    "  ctx.fillRect(0, 0, w, h);",
-    "  for (const p of pts){",
-    "    const [x,y,z] = rot(Math.cos(p.a + t)*p.r, Math.sin(p.a*1.3 + t*0.8)*p.r*0.65, p.z, t*0.45, t*0.8);",
-    "    const [px,py,s] = proj(x,y,z);",
-    "    ctx.fillStyle = `hsla(${(p.a*45 + t*85)%360}, 92%, 68%, ${Math.min(1, s)})`;",
-    "    ctx.beginPath(); ctx.arc(px, py, Math.max(1.5, s*3.4), 0, Math.PI*2); ctx.fill();",
-    "  }",
-    "  const v = cube.map(([x,y,z]) => proj(...rot(x*90, y*90, z*90, t*0.7, t*1.1)));",
-    `  ctx.strokeStyle = '${isUltra ? "#ec4899" : "#38bdf8"}'; ctx.lineWidth = ${isUltra ? 2.4 : 1.8};`,
-    "  for (const [i,j] of edges){ ctx.beginPath(); ctx.moveTo(v[i][0], v[i][1]); ctx.lineTo(v[j][0], v[j][1]); ctx.stroke(); }",
-    "  requestAnimationFrame(loop);",
-    "}",
-    "loop();",
-    "</script>",
-    "</body>",
-    "</html>",
-    "```",
-  ].join("\n");
-}
-
-function buildStructuredReply(
-  prompt: string,
+function buildModelSystemPrompt(
   model: ModelRow,
   level: ThinkingSpec,
   toolId?: string | null
-): { thinking: string; answer: string } {
-  const trimmed = prompt.trim();
-  const lower = trimmed.toLowerCase();
-  const key = model.model_key;
-  const thinkLines: string[] = [];
-
-  if (level.level > 0) {
-    thinkLines.push(`入力解析: 「${trimmed.slice(0, 60)}${trimmed.length > 60 ? "..." : ""}」`);
-    thinkLines.push(`モデル実行: ${model.display_name} / ${level.label}`);
-    if (toolId) {
-      thinkLines.push(`専用モード起動: ${toolId}`);
-    }
-    if (level.level >= 2) {
-      thinkLines.push(`思考トークン枠: 約${level.target_think_tokens} tokens / 経路数: ${level.num_candidates}`);
-    }
-    if (level.level >= 4) {
-      thinkLines.push("構成の論理整合性と前提条件の抜け漏れを検証しています。");
-    }
-    if (level.level >= 6) {
-      thinkLines.push(`[自己批判ループ] ${level.num_candidates}候補を比較し、最も精度の高い案を採用しました。`);
-    }
-    if (level.level >= 8) {
-      thinkLines.push(`[Best-of-${level.num_candidates}] ${level.rounds}周のスコアリングで最高評価案を選定。`);
-    }
-    if (level.level === 10) {
-      thinkLines.push("[Lv.∞ Overdrive] オーナー専用モードで最終確信度チェックを完了しました。");
-    }
-  }
-
-  if (
-    trimmed.includes("あなたは誰") ||
-    trimmed.includes("何ができる") ||
-    lower.includes("who are you") ||
-    lower.includes("astralia")
-  ) {
-    const answer =
-      `私は **astralia** 本番環境（Supabase連携済み）で稼働している **${model.display_name}** です。\n\n` +
-      `**モデルの役割**\n${model.description}\n\n` +
-      `基本消費クレジットは **${model.base_credit_cost} cr**（思考レベル倍率とイベント倍率で自動計算）です。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  const mathVal = evaluateMathExpression(trimmed);
-  if (mathVal !== null) {
-    const cleanExpr = trimmed.replace(/[？?は=]/g, "").trim();
-    const resStr = Number.isInteger(mathVal) ? String(mathVal) : Number(mathVal.toFixed(6)).toString();
-    if (key === "meteor-lite") {
-      return { thinking: thinkLines.join("\n"), answer: `**${resStr}** です！` };
-    }
-    if (key === "sereor" || key === "deep-path-query" || toolId === "logic_verify" || level.level >= 5) {
-      return {
-        thinking: thinkLines.join("\n"),
-        answer:
-          `**最終結果：${cleanExpr} = ${resStr}**\n\n` +
-          `1. **式の解析**：四則演算の優先順位に従って評価\n` +
-          `2. **算出値**：\`${resStr}\`\n` +
-          `3. **検算（${level.label}）**：符号・桁数・演算順序に矛盾がないことを確認済みです。`,
-      };
-    }
-    return { thinking: thinkLines.join("\n"), answer: `計算結果です。\n\n**${cleanExpr} = ${resStr}**` };
-  }
-
-  if (toolId === "scene_3d_ultra" || toolId === "scene_3d" || key === "malton-nano" || key === "malton-nano-ultra") {
-    const isUltra = toolId === "scene_3d_ultra" || key === "malton-nano-ultra";
-    const answer =
-      `**${model.display_name} 3D/ビジュアル生成：「${trimmed}」**\n\n` +
-      `- **空間設計**：ダーク空間に3Dワイヤーフレーム＋${isUltra ? "120層ネオンパーティクル" : "50層パーティクル"}を配置\n` +
-      `- **演出**：${isUltra ? "動的HSVカラーシフト＋残像ブラー＋ピンクネオンエッジ" : "シアン発光エッジ＋滑らかな3軸回転"}\n` +
-      `- 下の **「プレビューを開く」** からライブアニメーションを確認できます。\n\n` +
-      createInteractive3DHtml(trimmed, isUltra);
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "vfx_storyboard" || toolId === "motion_shader") {
-    const answer =
-      `**${model.display_name} 映像・VFX構成：「${trimmed}」**\n\n` +
-      `1. **0:00〜0:03（導入インパクト）**\n   - カメラ：急速ドリーイン（Ease-Out 0.16, 1, 0.3, 1）\n   - 演出：暗転からネオンフラッシュ＋軽いカメラシェイク\n` +
-      `2. **0:03〜0:10（メイン展開）**\n   - カメラ：3Dオービット回転＋被写界深度ぼかし\n   - 演出：リズム同期のベロシティカーブ切替・光粒子オーバーレイ\n` +
-      `3. **0:10〜0:15（締め・余韻）**\n   - カメラ：引きのワイドショットへ減速停止\n   - 演出：タイトルロゴ発光＋微細なグリッチ余韻`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "code_build" || trimmed.includes("コード") || lower.includes("html")) {
-    const safeHeading = trimmed.replace(/[<>&"']/g, "").slice(0, 26) || "astralia Preview";
-    const answer =
-      `**${model.display_name}** で動作するHTMLコードを作成しました（「プレビューを開く」で実行できます）。\n\n` +
-      "```html\n<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"UTF-8\" />\n<style>\n" +
-      "  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#141414; color:#ececec; font-family:sans-serif; }\n" +
-      "  .card { width:min(420px,88vw); padding:24px; border-radius:20px; background:#212121; border:1px solid rgba(255,255,255,0.12); box-shadow:0 20px 50px rgba(0,0,0,0.45); }\n" +
-      "  button { margin-top:14px; padding:10px 16px; border:0; border-radius:12px; background:#fff; color:#111; font-weight:700; cursor:pointer; }\n" +
-      "</style>\n</head>\n<body>\n  <div class=\"card\">\n    <h2 style=\"margin:0 0 8px\">" +
-      safeHeading +
-      "</h2>\n    <p style=\"color:#9b9b9b;font-size:13px;margin:0\">Generated by " +
-      model.display_name +
-      "</p>\n    <button onclick=\"this.textContent='実行OK!'\">動作確認</button>\n  </div>\n</body>\n</html>\n```";
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "prompt_design") {
-    const answer =
-      `**Writer X Pro · プロンプト設計：「${trimmed}」**\n\n` +
-      "```text\n" +
-      `# 役割\nあなたは「${trimmed}」分野のトッププロフェッショナルです。\n\n` +
-      "# 出力条件\n- 結論を最初に1行で述べる\n- 具体例を3つ以上含める\n- 実行手順をチェックリスト形式で整理する\n- 専門用語はわかりやすく噛み砕く\n" +
-      "```";
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "article_draft" || toolId === "rewrite_polish" || key === "writer-x-pro") {
-    const answer =
-      `**Writer X Pro 執筆ドラフト：「${trimmed}」**\n\n` +
-      `**導入**\n「${trimmed}」を伝えるうえで大切なのは、最初に一目で核心が伝わる視点を用意することです。\n\n` +
-      `**本文構成**\n- **背景**：なぜ今このテーマが重要なのかを具体的なシーンで描写\n- **核心**：読者が今日から実践できる3つのステップを整理\n- **応用**：つまずきやすい点と回避のコツを補足\n\n` +
-      `**結び**\n文体（物語調・記事調・SNS用）や文字数を指定すれば、そのまま清書します。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "root_cause" || toolId === "logic_verify" || key === "deep-path-query") {
-    const answer =
-      `**Deep Path Query 構造分解：「${trimmed}」**\n\n` +
-      `1. **ゴール定義**：理想状態と現状のギャップを条件・数値で切り分けます。\n` +
-      `2. **原因特定**：ボトルネックを「環境・手順・リソース」に分解し、影響最大の1点に絞ります。\n` +
-      `3. **最小検証**：小さく試して結果を測り、うまくいった手順だけを反復します。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (toolId === "research_compare" || toolId === "study_guide" || key === "meteor-pro") {
-    const answer =
-      `**${model.display_name} リサーチ整理：「${trimmed}」**\n\n` +
-      `- **アプローチA（スピード重視）**：最小構成で素早く着手し、やりながら改善する\n` +
-      `- **アプローチB（品質・精度重視）**：前提と設計を先に固めてから一気に仕上げる\n` +
-      `- **おすすめの選び方**：初回テストならA、本番公開や重要な場面ならBが有効です。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (key === "sereor") {
-    const answer =
-      `**Sereor フラッグシップ分析：「${trimmed}」**\n\n` +
-      `**1. 核心結論**\n目的の明文化・最重要ボトルネックへの集中・短い検証サイクルの3点を同時設計するのが最短ルートです。\n\n` +
-      `**2. 実行ロードマップ**\n- **Phase 1（設計）**：成功条件を1行で定義し、不要な要素を削る\n- **Phase 2（実装・検証）**：最小プロトタイプを動かし、実データで改善する\n- **Phase 3（拡張）**：再現性のある仕組みに落として広げる`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (key === "meteor-max" || key === "meteor-ultra") {
-    const answer =
-      `**${model.display_name} 詳細回答：「${trimmed}」**\n\n` +
-      `1. **要点の整理**：ゴールと前提条件を明確に区切ります。\n` +
-      `2. **具体的な進め方**：効果が高い順に3ステップへ分解して実行します。\n` +
-      `3. **最終チェック**：抜け漏れや改善余地を見直します。`;
-    return { thinking: thinkLines.join("\n"), answer };
-  }
-
-  if (key === "meteor-lite") {
-    return {
-      thinking: thinkLines.join("\n"),
-      answer: `「${trimmed}」ですね！いちばん知りたいポイントを1つ教えてもらえれば、サクッとお答えしますよ。`,
-    };
-  }
-
-  return {
-    thinking: thinkLines.join("\n"),
-    answer: `「${trimmed}」についてですね！**${model.display_name}** が対応します。具体的な条件（箇条書き・具体例・コードなど）を添えてもらえれば、さらにぴったり合わせて回答します。`,
+): string {
+  const personaMap: Record<string, string> = {
+    sereor:
+      "あなたは Astralia 1 シリーズ最上位フラッグシップモデル「Sereor」です。深い洞察・構造化された論理・具体例・実践的なコードや計算検算まで妥協なく高品質に回答してください。定型文や中身のない前置きは禁止です。",
+    "meteor-max":
+      "あなたは Astralia 1 上位ハイパフォーマンスモデル「Meteor Max」です。専門的な設計・プログラミング・実務タスクを整理された構成で正確に回答してください。",
+    "meteor-ultra":
+      "あなたは Astralia 1 上位バランスモデル「Meteor Ultra」です。分かりやすさと具体性のバランスを重視し、すぐ使える手順やコードを提示してください。",
+    "meteor-pro":
+      "あなたは Astralia 1 リサーチ強化モデル「Meteor Pro」です。情報の比較・要約・学習ポイントの整理を得意とし、要点を構造化して解説してください。",
+    meteor:
+      "あなたは Astralia 1 標準モデル「Meteor」です。自然で親しみやすく、かつ正確で実用的な日本語でテンポよく回答してください。",
+    "meteor-lite":
+      "あなたは Astralia 1 超軽量モデル「Meteor Lite」です。無駄な前置きを省き、核心だけを3〜6行程度でサクッと簡潔に答えてください。",
+    "malton-nano-ultra":
+      "あなたは Astralia 1 クリエイティブ最上位モデル「Malton Nano Ultra」です。3D・VFX・インタラクティブ映像の依頼では、外部CDNに頼らず単体ブラウザで確実に美しく動く完成度の高いHTML/Canvas/CSSコードを ```html ... ``` で必ず生成してください。",
+    "malton-nano":
+      "あなたは Astralia 1 ビジュアル・3D特化モデル「Malton Nano」です。3Dアニメーションや映像演出の依頼では、単体で動くHTML/Canvasコードを ```html ... ``` で提示してください。",
+    "writer-x-pro":
+      "あなたは Astralia 1 文章・創作・プロンプト特化モデル「Writer X Pro」です。読者を引き込む構成力と自然な表現で執筆・リライト・プロンプト設計を行ってください。",
+    "deep-path-query":
+      "あなたは Astralia 1 問題解決・論理分解特化モデル「Deep Path Query」です。問題を要素分解し、原因特定・途中式・検算ステップを明確に示してください。",
   };
+
+  const toolHints: Record<string, string> = {
+    deep_analysis: "【専用モード: 徹底分析】背景・複数視点・リスク・最適解を網羅的に分析してください。",
+    system_design: "【専用モード: 高度設計】アーキテクチャ・構成要素・実装ステップを明確に設計してください。",
+    code_build: "【専用モード: コード＋実行】そのままブラウザで動作する完全なHTML/CSS/JSコードを ```html ... ``` で出力してください。",
+    logic_verify: "【専用モード: 多段検算】計算や論理の途中ステップを1つずつ検算し、誤りがないか確認してから結論を出してください。",
+    research_compare: "【専用モード: リサーチ比較】比較軸を明確にし、箇条書きやMarkdown表で分かりやすく整理してください。",
+    study_guide: "【専用モード: 学習ノート】重要用語の解説と確認ポイントを学習しやすい形式でまとめてください。",
+    brainstorm: "【専用モード: アイデア出し】切り口の異なる具体的なアイデアを3〜5案提案してください。",
+    scene_3d_ultra: "【専用モード: 高密度3D生成】高密度パーティクルや美しい発光エフェクト付きの動作するHTML/Canvas3Dシーンを ```html ... ``` で作成してください。",
+    scene_3d: "【専用モード: 3Dプレビュー】単体ブラウザで滑らかに動く3D Canvas HTMLを ```html ... ``` で作成してください。",
+    vfx_storyboard: "【専用モード: VFX・映像構成】秒数タイムライン・カメラワーク・トランジション・演出指示を具体的に設計してください。",
+    motion_shader: "【専用モード: モーション演出】速度カーブ・イージング値・アニメーション設計を具体的に記述してください。",
+    article_draft: "【専用モード: 記事・物語執筆】導入・展開・結びを意識してすぐ公開できる品質で執筆してください。",
+    prompt_design: "【専用モード: プロンプト設計】そのままコピペして使える高精度なプロンプトをコードブロック付きで作成してください。",
+    rewrite_polish: "【専用モード: 文章リライト】読みやすさと説得力を高めた洗練版を提案してください。",
+    root_cause: "【専用モード: 課題・原因分解】現象と根本原因を切り分け、影響が大きい順に解決策を並べてください。",
+  };
+
+  const basePersona =
+    personaMap[model.model_key] ||
+    `あなたは Astralia 1 プラットフォーム上のモデル「${model.display_name}」です。役割: ${model.description}`;
+
+  const thinkingRule =
+    level.level === 0
+      ? "思考タグ（<think>）は一切出力せず、最初から最終回答のみを出力してください。"
+      : `回答の前に必ず <think> と </think> で囲んだ思考プロセスを日本語で出力してください。` +
+        `思考レベルは ${level.label}（目安約${level.target_think_tokens}文字〜${level.target_think_tokens * 3}文字、検討経路数${level.num_candidates}` +
+        `${level.self_critique ? "、自己検証あり" : ""}）です。` +
+        `</think> を閉じた後に、ユーザーへの分かりやすい最終回答だけを出力してください。`;
+
+  const toolInstruction = toolId && toolHints[toolId] ? `\n${toolHints[toolId]}` : "";
+
+  return (
+    `${basePersona}\n` +
+    `回答はユーザーの言語（基本は日本語）で行い、質問の意図に直接・具体的に答えてください。\n` +
+    `自分の名前や正体を聞かれたら「Astralia 1 シリーズの ${model.display_name}」として自然に名乗ってください。\n` +
+    `${thinkingRule}${toolInstruction}`
+  );
+}
+
+async function streamFromGemini(
+  apiKey: string,
+  systemPrompt: string,
+  history: HistoryTurn[],
+  temperature: number,
+  maxOutputTokens: number,
+  expectThinking: boolean,
+  onThinking: (t: string) => void,
+  onAnswer: (t: string) => void
+): Promise<{ providerLabel: string }> {
+  const envModel = (process.env.GEMINI_MODEL || "").trim();
+  const candidates = [
+    ...(envModel ? [envModel] : []),
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+  ];
+
+  const contents = history.map((turn) => ({
+    role: turn.role === "assistant" ? "model" : "user",
+    parts: [{ text: turn.content }],
+  }));
+
+  const payload = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig: {
+      temperature: Math.max(0.1, Math.min(1.4, temperature)),
+      maxOutputTokens,
+    },
+  };
+
+  let lastError = "Gemini APIに接続できませんでした。";
+
+  for (const modelId of candidates) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelId
+    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      lastError = `Gemini (${modelId}) HTTP ${res.status}: ${errBody.slice(0, 180)}`;
+      if (res.status === 404 || res.status === 400 || res.status === 429) {
+        continue;
+      }
+      throw new Error(lastError);
+    }
+
+    if (!res.body) {
+      throw new Error("Gemini APIからストリームを受信できませんでした。");
+    }
+
+    const parser = new ThinkStreamParser(expectThinking, onThinking, onAnswer);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let sseBuf = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const blocks = sseBuf.split(/\r?\n\r?\n/);
+      sseBuf = blocks.pop() || "";
+
+      for (const block of blocks) {
+        for (const line of block.split(/\r?\n/)) {
+          if (!line.startsWith("data:")) continue;
+          const raw = line.slice(5).trim();
+          if (!raw || raw === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(raw) as {
+              candidates?: Array<{
+                content?: {
+                  parts?: Array<{ text?: string; thought?: boolean }>;
+                };
+              }>;
+            };
+            const parts = parsed.candidates?.[0]?.content?.parts || [];
+            for (const part of parts) {
+              if (!part.text) continue;
+              if (part.thought) {
+                if (expectThinking) onThinking(part.text);
+              } else {
+                parser.push(part.text);
+              }
+            }
+          } catch {
+            // ignore partial SSE chunk
+          }
+        }
+      }
+    }
+
+    parser.flush();
+    return { providerLabel: `Gemini (${modelId})` };
+  }
+
+  throw new Error(lastError);
+}
+
+async function streamFromGroq(
+  apiKey: string,
+  systemPrompt: string,
+  history: HistoryTurn[],
+  modelKey: string,
+  temperature: number,
+  maxOutputTokens: number,
+  expectThinking: boolean,
+  onThinking: (t: string) => void,
+  onAnswer: (t: string) => void
+): Promise<{ providerLabel: string }> {
+  const envModel = (process.env.GROQ_MODEL || "").trim();
+  const isLight = modelKey === "meteor-lite";
+  const candidates = [
+    ...(envModel ? [envModel] : []),
+    ...(isLight
+      ? ["llama-3.1-8b-instant", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"]
+      : ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "qwen/qwen3-32b", "llama-3.1-8b-instant"]),
+  ];
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...history.map((h) => ({ role: h.role, content: h.content })),
+  ];
+
+  let lastError = "Groq APIに接続できませんでした。";
+
+  for (const modelId of candidates) {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: modelId,
+        messages,
+        temperature: Math.max(0.1, Math.min(1.4, temperature)),
+        max_tokens: maxOutputTokens,
+        stream: true,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.text();
+      lastError = `Groq (${modelId}) HTTP ${res.status}: ${errBody.slice(0, 180)}`;
+      if (res.status === 404 || res.status === 400 || res.status === 429) {
+        continue;
+      }
+      throw new Error(lastError);
+    }
+
+    if (!res.body) {
+      throw new Error("Groq APIからストリームを受信できませんでした。");
+    }
+
+    const parser = new ThinkStreamParser(expectThinking, onThinking, onAnswer);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let sseBuf = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split(/\r?\n/);
+      sseBuf = lines.pop() || "";
+
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const raw = line.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const parsed = JSON.parse(raw) as {
+            choices?: Array<{
+              delta?: { content?: string; reasoning?: string };
+            }>;
+          };
+          const delta = parsed.choices?.[0]?.delta;
+          if (!delta) continue;
+          if (delta.reasoning && expectThinking) {
+            onThinking(delta.reasoning);
+          }
+          if (delta.content) {
+            parser.push(delta.content);
+          }
+        } catch {
+          // ignore partial chunk
+        }
+      }
+    }
+
+    parser.flush();
+    return { providerLabel: `Groq (${modelId})` };
+  }
+
+  throw new Error(lastError);
+}
+
+async function runRealAIInference(params: {
+  model: ModelRow;
+  level: ThinkingSpec;
+  history: HistoryTurn[];
+  toolId?: string | null;
+  onThinking: (t: string) => void;
+  onAnswer: (t: string) => void;
+}): Promise<{ providerLabel: string }> {
+  const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+
+  if (!geminiKey && !groqKey) {
+    throw new Error(
+      "AI推論用の環境変数（GEMINI_API_KEY または GROQ_API_KEY）がVercelに設定されていません。設定後にRedeployしてください。"
+    );
+  }
+
+  const systemPrompt = buildModelSystemPrompt(
+    params.model,
+    params.level,
+    params.toolId
+  );
+  const expectThinking = params.level.level > 0;
+  const maxTokens =
+    params.model.model_key === "meteor-lite"
+      ? 600
+      : Math.min(4096, 1400 + params.level.target_think_tokens * 6);
+
+  const errors: string[] = [];
+
+  if (geminiKey) {
+    try {
+      return await streamFromGemini(
+        geminiKey,
+        systemPrompt,
+        params.history,
+        Number(params.model.default_temperature || 0.7),
+        maxTokens,
+        expectThinking,
+        params.onThinking,
+        params.onAnswer
+      );
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (groqKey) {
+    try {
+      return await streamFromGroq(
+        groqKey,
+        systemPrompt,
+        params.history,
+        params.model.model_key,
+        Number(params.model.default_temperature || 0.7),
+        maxTokens,
+        expectThinking,
+        params.onThinking,
+        params.onAnswer
+      );
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  throw new Error(errors.join(" / "));
+}
+
+// ==========================================
+// 蒸留用データセット（学習レポート）ビルダー
+// ==========================================
+async function buildDistillationDataset(modelFilter?: string | null) {
+  const allMsgs = await sbRequest<MessageRow[]>(
+    "astralia_messages?order=chat_id.asc,id.asc"
+  );
+
+  const byChat = new Map<number, MessageRow[]>();
+  for (const m of allMsgs) {
+    const list = byChat.get(m.chat_id) || [];
+    list.push(m);
+    byChat.set(m.chat_id, list);
+  }
+
+  const records: Array<{
+    chat_id: number;
+    message_id: number;
+    model_key: string;
+    thinking_level: number;
+    instruction: string;
+    thinking: string;
+    output: string;
+    created_at: string;
+  }> = [];
+
+  for (const [chatId, msgs] of byChat.entries()) {
+    for (let i = 0; i < msgs.length - 1; i++) {
+      const u = msgs[i];
+      const a = msgs[i + 1];
+      if (u.role !== "user" || a.role !== "assistant") continue;
+      if (!u.content.trim() || !a.content.trim()) continue;
+      if (modelFilter && a.model_key !== modelFilter) continue;
+
+      records.push({
+        chat_id: chatId,
+        message_id: a.id,
+        model_key: a.model_key,
+        thinking_level: a.thinking_level,
+        instruction: u.content.trim(),
+        thinking: (a.thinking_content || "").trim(),
+        output: a.content.trim(),
+        created_at: a.created_at,
+      });
+    }
+  }
+
+  return records;
 }
 
 // ==========================================
@@ -702,10 +905,17 @@ async function handleApi(req: Request): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, "");
   const method = req.method.toUpperCase();
 
-  // ヘルスチェック（Supabase接続テスト）
+  // ヘルスチェック（Supabase + AIプロバイダ確認）
   if (path === "/api/health" && method === "GET") {
     await sbRequest<Array<{ id: number }>>("astralia_models?select=id&limit=1");
-    return jsonResponse({ status: "ok", mode: "vercel-supabase" });
+    return jsonResponse({
+      status: "ok",
+      mode: "vercel-supabase-live-ai",
+      providers: {
+        gemini: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+        groq: Boolean((process.env.GROQ_API_KEY || "").trim()),
+      },
+    });
   }
 
   // 思考レベル一覧
@@ -943,7 +1153,7 @@ async function handleApi(req: Request): Promise<Response> {
     }
   }
 
-  // チャット送信（SSEストリーミング + Supabase保存 + クレジット消費）
+  // チャット送信（本物AIストリーミング + 蒸留ログ自動保存 + クレジット消費）
   if (path === "/api/chat/stream" && method === "POST") {
     const user = await requireUser(req);
     const body = (await req.json()) as {
@@ -1007,12 +1217,21 @@ async function handleApi(req: Request): Promise<Response> {
     }
 
     let chatId = body.chat_id ?? null;
+    let historyTurns: HistoryTurn[] = [];
     const nowIso = new Date().toISOString();
+
     if (chatId) {
       const existingChats = await sbRequest<ChatRow[]>(
         `astralia_chats?id=eq.${chatId}&user_id=eq.${user.id}&limit=1`
       );
       if (existingChats[0]) {
+        const prevMsgs = await sbRequest<MessageRow[]>(
+          `astralia_messages?chat_id=eq.${chatId}&order=id.asc`
+        );
+        historyTurns = prevMsgs.slice(-10).map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
         await sbRequest(`astralia_chats?id=eq.${chatId}`, {
           method: "PATCH",
           body: {
@@ -1057,27 +1276,25 @@ async function handleApi(req: Request): Promise<Response> {
       },
     });
 
-    const startTime = Date.now();
-    const { thinking, answer } = buildStructuredReply(
-      messageText,
-      model,
-      levelSpec,
-      body.tool_id
-    );
-    const weightLabel = `${model.display_name} · -${cost} cr`;
+    historyTurns.push({ role: "user", content: messageText });
 
+    const startTime = Date.now();
     const encoder = new TextEncoder();
+    const activeChatId = chatId;
+
     const stream = new ReadableStream({
       async start(controller) {
         const send = (obj: Record<string, unknown>) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
         };
-        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+        let fullThinking = "";
+        let fullAnswer = "";
 
         try {
           send({
             type: "session",
-            chat_id: chatId,
+            chat_id: activeChatId,
             credits_used: cost,
             remaining_credits: remainingCredits,
             is_unlimited_credits: isUnlimited,
@@ -1085,44 +1302,50 @@ async function handleApi(req: Request): Promise<Response> {
           send({
             type: "meta",
             model: model.display_name,
-            weight_file: weightLabel,
+            weight_file: `${model.display_name} · Live AI`,
             thinking_level: levelSpec.level,
             thinking_label: levelSpec.label,
-            total_params: 18400000,
+            total_params: 0,
           });
 
-          if (thinking) {
-            for (let i = 0; i < thinking.length; i += 12) {
-              send({ type: "thinking", text: thinking.slice(i, i + 12) });
-              await sleep(10);
-            }
-          }
-
-          for (let i = 0; i < answer.length; i += 12) {
-            send({ type: "answer", text: answer.slice(i, i + 12) });
-            await sleep(10);
-          }
+          const { providerLabel } = await runRealAIInference({
+            model,
+            level: levelSpec,
+            history: historyTurns,
+            toolId: body.tool_id,
+            onThinking: (text) => {
+              fullThinking += text;
+              send({ type: "thinking", text });
+            },
+            onAnswer: (text) => {
+              fullAnswer += text;
+              send({ type: "answer", text });
+            },
+          });
 
           const elapsed = Date.now() - startTime;
+          const weightLabel = `${model.display_name} · ${providerLabel} · 蒸留保存済`;
+
           await sbRequest("astralia_messages", {
             method: "POST",
             body: {
-              chat_id: chatId,
+              chat_id: activeChatId,
               role: "assistant",
-              content: answer,
-              thinking_content: thinking,
+              content: fullAnswer.trim(),
+              thinking_content: fullThinking.trim(),
               model_key: model.model_key,
               thinking_level: levelNum,
               credits_used: cost,
               meta_json: {
                 weight_file: weightLabel,
+                provider: providerLabel,
                 elapsed_ms: elapsed,
-                total_params: 18400000,
                 thinking_label: levelSpec.label,
+                distillation_ready: true,
               },
             },
           });
-          await sbRequest(`astralia_chats?id=eq.${chatId}`, {
+          await sbRequest(`astralia_chats?id=eq.${activeChatId}`, {
             method: "PATCH",
             body: { updated_at: new Date().toISOString() },
           });
@@ -1130,13 +1353,14 @@ async function handleApi(req: Request): Promise<Response> {
           send({
             type: "done",
             elapsed_ms: elapsed,
-            total_params: 18400000,
+            total_params: 0,
             weight_file: weightLabel,
           });
         } catch (err) {
           send({
             type: "error",
-            message: err instanceof Error ? err.message : "推論中にエラーが発生しました。",
+            message:
+              err instanceof Error ? err.message : "推論中にエラーが発生しました。",
           });
         } finally {
           controller.close();
@@ -1191,6 +1415,68 @@ async function handleApi(req: Request): Promise<Response> {
             size_mb: c.size_mb,
             modified_at: c.modified_at,
           })),
+      },
+    });
+  }
+
+  // 蒸留用・学習レポート＆JSONLエクスポート（オーナー専用）
+  // 例: /api/admin/dataset/export?format=jsonl
+  // 例: /api/admin/dataset/export?format=report
+  if (path === "/api/admin/dataset/export" && method === "GET") {
+    await requireOwner(req);
+    const format = (url.searchParams.get("format") || "jsonl").toLowerCase();
+    const modelFilter = url.searchParams.get("model");
+    const records = await buildDistillationDataset(modelFilter);
+
+    if (format === "report") {
+      const modelCounts: Record<string, number> = {};
+      for (const r of records) {
+        modelCounts[r.model_key] = (modelCounts[r.model_key] || 0) + 1;
+      }
+      const summaryLines = Object.entries(modelCounts)
+        .map(([k, v]) => `- ${k}: ${v} 件`)
+        .join("\n");
+
+      const bodyLines = records
+        .map(
+          (r, idx) =>
+            `## #${idx + 1} [${r.model_key} / Lv.${r.thinking_level}]\n` +
+            `### 質問\n${r.instruction}\n\n` +
+            (r.thinking ? `### 思考プロセス\n${r.thinking}\n\n` : "") +
+            `### 回答\n${r.output}\n`
+        )
+        .join("\n---\n\n");
+
+      const md =
+        `# Astralia 学習蒸留レポート\n\n` +
+        `- 作成日時: ${new Date().toISOString()}\n` +
+        `- 合計ペア数: ${records.length} 件\n\n` +
+        `## モデル別内訳\n${summaryLines || "- まだデータがありません"}\n\n---\n\n` +
+        bodyLines;
+
+      return new Response(md, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="astralia_learning_report.md"',
+        },
+      });
+    }
+
+    if (format === "json") {
+      return jsonResponse({
+        exported_at: new Date().toISOString(),
+        total_pairs: records.length,
+        records,
+      });
+    }
+
+    const jsonl = records.map((r) => JSON.stringify(r)).join("\n");
+    return new Response(jsonl, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="astralia_distill_dataset.jsonl"',
       },
     });
   }
