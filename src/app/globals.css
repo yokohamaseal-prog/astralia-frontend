@@ -3,46 +3,192 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
+  --bg-main: #ffffff;
+  --bg-sidebar: #f7f7f8;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f3f4f6;
+  --bg-hover: rgba(15, 23, 42, 0.05);
+  --bg-active: rgba(15, 23, 42, 0.08);
+  --bg-user-bubble: #f4f4f5;
+  --bg-code: #0f1117;
+  --bg-code-header: #1a1d26;
+  --bg-modal: rgba(255, 255, 255, 0.96);
+  --bg-overlay: rgba(15, 23, 42, 0.35);
+
+  --text-primary: #111318;
+  --text-secondary: #525866;
+  --text-muted: #8b92a2;
+
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.14);
+
+  --shadow-composer: 0 2px 12px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-popover: 0 16px 40px -10px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 24px 64px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.08);
+
+  --neon-ring: rgba(99, 102, 241, 0.34);
+  --neon-glow-1: rgba(56, 189, 248, 0.14);
+  --neon-glow-2: rgba(168, 85, 247, 0.12);
+  --btn-solid-bg: #111318;
+  --btn-solid-text: #ffffff;
+  --slider-track: #e5e7eb;
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+}
+
+:root[data-theme="dark"] {
   color-scheme: dark;
+  --bg-main: #212121;
+  --bg-sidebar: #171717;
+  --bg-elevated: #2a2a2a;
+  --bg-subtle: #2f2f2f;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.11);
+  --bg-user-bubble: #2f2f2f;
+  --bg-code: #0d0e12;
+  --bg-code-header: #1e2028;
+  --bg-modal: rgba(34, 34, 36, 0.96);
+  --bg-overlay: rgba(0, 0, 0, 0.62);
+
+  --text-primary: #ececec;
+  --text-secondary: #a8a8b3;
+  --text-muted: #767682;
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+
+  --shadow-composer: 0 8px 30px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-popover: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+
+  --neon-ring: rgba(129, 140, 248, 0.42);
+  --neon-glow-1: rgba(56, 189, 248, 0.16);
+  --neon-glow-2: rgba(192, 132, 252, 0.16);
+  --btn-solid-bg: #ffffff;
+  --btn-solid-text: #111318;
+  --slider-track: #3a3a3d;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.26);
 }
 
 html,
 body {
   height: 100%;
-  background-color: #212121;
-  color: #ececec;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
+  transition: background-color 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.composer-shell {
+  position: relative;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-composer);
+  transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.composer-shell:focus-within {
+  border-color: var(--neon-ring);
+  box-shadow:
+    var(--shadow-composer),
+    0 0 0 1px var(--neon-ring),
+    0 0 28px -6px var(--neon-glow-1),
+    0 0 36px -10px var(--neon-glow-2);
+}
+
+.subtle-neon-pill {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.12),
+    rgba(139, 92, 246, 0.12),
+    rgba(236, 72, 153, 0.1)
+  );
+  border: 1px solid rgba(139, 92, 246, 0.28);
+  transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.subtle-neon-pill:hover {
+  border-color: rgba(139, 92, 246, 0.5);
+  box-shadow: 0 0 18px -4px rgba(139, 92, 246, 0.35);
 }
 
 .rainbow-text {
-  background: linear-gradient(90deg, #f472b6, #a855f7, #38bdf8, #34d399, #facc15);
-  background-size: 200% auto;
+  background: linear-gradient(90deg, #38bdf8, #818cf8, #c084fc, #f472b6, #38bdf8);
+  background-size: 220% auto;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: rainbowFlow 5s linear infinite;
+  animation: rainbowFlow 6s linear infinite;
 }
 
 @keyframes rainbowFlow {
   0% {
     background-position: 0% 50%;
   }
-  50% {
-    background-position: 100% 50%;
-  }
   100% {
-    background-position: 0% 50%;
+    background-position: 220% 50%;
   }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes msgRise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-pop-in {
+  animation: popIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms ease-out forwards;
+}
+
+.animate-msg-rise {
+  animation: msgRise 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 input[type="range"].thinking-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
+  height: 5px;
   border-radius: 9999px;
   outline: none;
+  cursor: pointer;
 }
 
 input[type="range"].thinking-slider::-webkit-slider-thumb {
@@ -52,9 +198,22 @@ input[type="range"].thinking-slider::-webkit-slider-thumb {
   height: 16px;
   border-radius: 9999px;
   background: #ffffff;
-  border: 2px solid #212121;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
-  cursor: pointer;
+  border: 2px solid var(--text-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  transition: transform 150ms ease;
+}
+
+input[type="range"].thinking-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 ::-webkit-scrollbar {
@@ -67,10 +226,10 @@ input[type="range"].thinking-slider::-webkit-slider-thumb {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--scrollbar-thumb);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--scrollbar-thumb-hover);
 }
